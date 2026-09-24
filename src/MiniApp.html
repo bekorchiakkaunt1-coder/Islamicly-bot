@@ -76,10 +76,10 @@
   <main>
     <div class="card">
       <form id="form" autocomplete="off">
-        <input id="q" placeholder="TSLA, AAPL, TM" autocapitalize="characters" spellcheck="false" enterkeyhint="search">
+        <input id="q" placeholder="TTD, AAPL, MSFT" autocapitalize="characters" spellcheck="false" enterkeyhint="search">
         <button class="go" id="go" type="submit">Tekshirish</button>
       </form>
-      <p class="hint">Bir nechta tickerni vergul yoki bo‘sh joy bilan yozing (20 tagacha).</p>
+      <p class="hint">Bir nechta tickerni vergul yoki bo‘sh joy bilan yozing (10 tagacha).</p>
       <div class="suggest" id="suggest"></div>
     </div>
 
@@ -97,7 +97,7 @@
   </main>
 
   <script>
-    const LABEL = { HALAL: '✅ Joiz', NOT_HALAL: '❌ Nojoiz', DOUBTFUL: '⚠️ Shubhali', NOT_FOUND: '❓ Topilmadi' };
+    const LABEL = { HALAL: '✅ JOIZ', NOT_HALAL: '❌ NOJOIZ', DOUBTFUL: '⚠️ SHUBHALI', NOT_FOUND: '⚠️ MA’LUMOT TOPILMADI' };
     const $ = (id) => document.getElementById(id);
     const tg = window.Telegram && window.Telegram.WebApp;
     if (tg) { try { tg.ready(); tg.expand(); } catch (e) {} }
@@ -127,17 +127,24 @@
       const box = $('results');
       box.replaceChildren();
       $('resTitle').hidden = false;
+      if (data.error === 'too_many') {
+        box.appendChild(el('div', 'error', '⚠️ Bir so‘rovda ko‘pi bilan 10 ta ticker yozing.'));
+        return;
+      }
       if (!data.results.length) {
-        box.appendChild(el('div', 'empty', 'Ticker topilmadi. Masalan: TSLA yoki TSLA, AAPL'));
+        box.appendChild(el('div', 'error', '❌ Ticker aniqlanmadi. Misol: TTD yoki TTD, AAPL, MSFT'));
         return;
       }
       data.results.forEach((r) => {
         const row = el('div', 'row ' + r.status);
-        row.appendChild(el('span', 't', '$' + r.ticker));
+        row.appendChild(el('span', 't', r.ticker));
         row.appendChild(el('span', 'badge', LABEL[r.status]));
         box.appendChild(row);
       });
-      if (data.truncated) box.appendChild(el('div', 'empty', 'Faqat birinchi 20 ta ticker tekshirildi.'));
+      if (data.results.some((r) => r.status === 'NOT_FOUND')) {
+        box.appendChild(el('div', 'empty',
+          'MA’LUMOT TOPILMADI — ticker joriy joiz aksiyalar ro‘yxatida yo‘q. Bu nojoizlikni anglatmaydi.'));
+      }
       const recent = data.results.map((r) => ({ ticker: r.ticker, status: r.status }))
         .concat(store.get().filter((x) => !data.results.some((r) => r.ticker === x.ticker)))
         .slice(0, 12);
@@ -191,7 +198,7 @@
 
     google.script.run.withSuccessHandler((m) => {
       $('meta').textContent = m.total
-        ? `${m.halal} ta joiz aksiya · yangilangan ${m.updatedAt}`
+        ? `Joiz tickerlar: ${m.halal} · Baza: ${m.date}`
         : 'Baza hali to‘ldirilmagan';
     }).getMeta();
 

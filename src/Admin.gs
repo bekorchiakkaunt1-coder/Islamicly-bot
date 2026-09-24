@@ -1,10 +1,12 @@
 /**
- * Admin-only features (ADMIN_IDS):
- *   /stats              database and user counts
- *   /reload             import the CSV from STOCKS_FILE_ID (if set) and rebuild the cache
- *   /update             /reload + broadcast the "update complete" notice to everyone
+ * Admin-only features (ADMIN_ID):
+ *   /reload             import the CSV from CSV_FILE_ID (if set) and rebuild the cache
+ *   /health             bot, CSV file and database status
+ *   /stats              database size, request counters, users
+ *   /update             /reload + send the "Baza yangilandi" notice to everyone
  *   /broadcast <text>   send a message (HTML allowed) to all users and groups
- *   send a .csv file    replace the database (Ticker[, Company, Sector][, Status])
+ *   /cancel             stop a running broadcast
+ *   send a .csv file    replace the database without Drive
  */
 
 function handleAdminCommand_(command, args, msg) {
@@ -12,34 +14,41 @@ function handleAdminCommand_(command, args, msg) {
   const replyTo = msg.message_id;
 
   switch (command) {
-    case 'stats': {
-      const meta = indexMeta_();
-      const users = countChats_();
-      sendMessage_(chatId,
-        '📊 <b>Statistika</b>\n\n' +
-        `✅ Joiz aksiyalar: <b>${meta.halal}</b>\n` +
-        (meta.notHalal ? `❌ Nojoiz: ${meta.notHalal}\n` : '') +
-        (meta.doubtful ? `⚠️ Shubhali: ${meta.doubtful}\n` : '') +
-        `⏰ Yangilangan: ${meta.total ? formatDate_(meta.updatedAt) : '—'}\n` +
-        `📄 Manba: ${cfg_('STOCKS_FILE_ID') ? 'Drive (STOCKS_FILE_ID)' : 'Stocks varag‘i'}\n\n` +
-        `👤 Foydalanuvchilar: ${users.private}\n👥 Guruhlar: ${users.groups}\n🚫 Bloklagan: ${users.blocked}`,
-        { replyTo });
-      return;
-    }
     case 'reload':
     case 'update': {
       let meta;
       try {
         meta = reloadDatabase_();
       } catch (err) {
-        sendMessage_(chatId, '❗ Yangilab bo‘lmadi: ' + escapeHtml_(err.message || err), { replyTo });
+        console.error(err && err.stack ? err.stack : err);
+        sendMessage_(chatId, '❌ Baza yangilanmadi: ' + escapeHtml_(err.message || err), { replyTo });
         return;
       }
-      if (command === 'reload') {
-        sendMessage_(chatId, `🔄 Baza yangilandi: ${meta.halal} ta joiz aksiya.`, { replyTo });
-      } else {
-        startBroadcast_(TEXT.UPDATE_NOTICE(meta), chatId, replyTo);
-      }
+      if (command === 'reload') sendMessage_(chatId, TEXT.DB_UPDATED(meta), { replyTo });
+      else startBroadcast_(TEXT.DB_UPDATED(meta), chatId, replyTo);
+      return;
+    }
+    case 'health': {
+      const meta = indexMeta_();
+      sendMessage_(chatId,
+        '✅ Bot ishlayapti\n' +
+        csvFileStatus_() + '\n' +
+        `📊 Joiz tickerlar: ${meta.halal}\n` +
+        `📅 Baza: ${databaseDate_(meta)}`,
+        { replyTo });
+      return;
+    }
+    case 'stats': {
+      const meta = indexMeta_();
+      const stats = readStats_();
+      const users = countChats_();
+      sendMessage_(chatId,
+        '📊 Bot statistikasi\n\n' +
+        `Joiz tickerlar: ${meta.halal}\n` +
+        `Jami so‘rovlar: ${stats.requests}\n` +
+        `Tekshirilgan tickerlar: ${stats.tickers}\n\n` +
+        `Foydalanuvchilar: ${users.private}\nGuruhlar: ${users.groups}\nBloklagan: ${users.blocked}`,
+        { replyTo });
       return;
     }
     case 'broadcast':
@@ -52,16 +61,27 @@ function handleAdminCommand_(command, args, msg) {
       return;
     default:
       sendMessage_(chatId,
-        'Admin buyruqlari:\n/stats /reload /update\n/broadcast matn\n/cancel\n\n' +
-        'Bazani yangilash: yangi CSV’ning Drive ID’sini STOCKS_FILE_ID ga yozing va /update yuboring ' +
-        '(yoki .csv faylni shu yerga yuboring).',
+        'Admin buyruqlari:\n/reload /health /stats\n/update — yangilash + hammaga xabar\n' +
+        '/broadcast matn\n/cancel',
         { replyTo });
   }
 }
 
-/** Drive CSV when STOCKS_FILE_ID is set, otherwise just the Stocks sheet. */
+/** Drive CSV when CSV_FILE_ID is set, otherwise just the Stocks sheet. */
 function reloadDatabase_() {
-  return cfg_('STOCKS_FILE_ID') ? importFromDrive().meta : rebuildCache();
+  return cfg_('CSV_FILE_ID') ? importFromDrive().meta : rebuildCache();
+}
+
+function csvFileStatus_() {
+  const id = cfg_('CSV_FILE_ID');
+  if (!id) return '⚠️ CSV_FILE_ID kiritilmagan';
+  try {
+    DriveApp.getFileById(id.trim()).getName();
+    return '📄 CSV fayl mavjud';
+  } catch (err) {
+    console.warn('CSV file check failed: ' + err);
+    return '❌ CSV fayl topilmadi';
+  }
 }
 
 function countChats_() {
@@ -102,10 +122,8 @@ function importCsvDocument_(msg) {
     return;
   }
   sendMessage_(chatId,
-    `✅ Baza yangilandi: <b>${result.meta.halal}</b> ta joiz aksiya.\n` +
-    `O‘tkazib yuborilgan qatorlar: ${result.skipped}\n\n` +
-    'Hammaga xabar berish uchun /broadcast yoki keyingi /update’dan foydalaning.' +
-    (cfg_('STOCKS_FILE_ID') ? '\n⚠️ Diqqat: /reload va /update STOCKS_FILE_ID’dagi Drive faylini qayta yuklaydi.' : ''),
+    TEXT.DB_UPDATED(result.meta) + `\nO‘tkazib yuborilgan qatorlar: ${result.skipped}` +
+    (cfg_('CSV_FILE_ID') ? '\n\n⚠️ Diqqat: /reload va /update CSV_FILE_ID’dagi Drive faylini qayta yuklaydi.' : ''),
     { replyTo });
 }
 

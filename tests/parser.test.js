@@ -11,50 +11,74 @@ const api = vm.runInNewContext(
 const { parseTickers, normalizeTicker, normalizeStatus, parseStocksCsv, STATUS } = api;
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
-const tickers = (text) => {
-  const r = parseTickers(text);
-  return r && Array.from(r.tickers);
-};
+const priv = (text) => plain(parseTickers(text, 'private'));
+const grp = (text) => plain(parseTickers(text, 'group'));
+const ok = (...tickers) => ({ tickers });
 
 const cases = [
-  ['formats from the screenshots', () => {
-    assert.deepEqual(tickers('#derm#'), ['DERM']);
-    assert.deepEqual(tickers('#spcx#'), ['SPCX']);
-    assert.deepEqual(tickers('#TSLA, AAPL, TM#'), ['TSLA', 'AAPL', 'TM']);
-    assert.deepEqual(tickers('#wing\nUamy\nTtd\n#'), ['WING', 'UAMY', 'TTD']);
-    assert.deepEqual(tickers('$vnda'), ['VNDA']);
-    assert.deepEqual(tickers('#TSLA'), ['TSLA']);
+  ['private chat: every documented format', () => {
+    assert.deepEqual(priv('TTD'), ok('TTD'));
+    assert.deepEqual(priv('ttd'), ok('TTD'));
+    assert.deepEqual(priv('$TTD'), ok('TTD'));
+    assert.deepEqual(priv('#TTD#'), ok('TTD'));
+    assert.deepEqual(priv('#ttd'), ok('TTD'));
+    assert.deepEqual(priv('TTD, AAPL, MSFT'), ok('TTD', 'AAPL', 'MSFT'));
+    assert.deepEqual(priv('TTD AAPL MSFT'), ok('TTD', 'AAPL', 'MSFT'));
+    assert.deepEqual(priv('#TTD, AAPL#'), ok('TTD', 'AAPL'));
+    assert.deepEqual(priv('#wing\nUamy\nTtd\n#'), ok('WING', 'UAMY', 'TTD'));
+    assert.deepEqual(priv('$ttd $aapl'), ok('TTD', 'AAPL'));
+    assert.deepEqual(priv('brk-b'), ok('BRK.B'));
   }],
-  ['plain words and commands are not requests', () => {
-    assert.equal(parseTickers('Wing'), null);
-    assert.equal(parseTickers('Vnda'), null);
-    assert.equal(parseTickers('/start'), null);
-    assert.equal(parseTickers(''), null);
-    assert.equal(parseTickers('narxi $5 edi'), null);
-    assert.equal(parseTickers('###'), null);
+  ['private chat: duplicates are checked once', () => {
+    assert.deepEqual(priv('ttd TTD $ttd'), ok('TTD'));
+    assert.deepEqual(priv('#TTD, ttd, AAPL#'), ok('TTD', 'AAPL'));
   }],
-  ['strict flag', () => {
-    assert.equal(parseTickers('#derm#').strict, true);
-    assert.equal(parseTickers('$derm').strict, true);
-    assert.equal(parseTickers('#derm').strict, true);
-    assert.equal(parseTickers('bugun #news bor').strict, false);
-    assert.equal(parseTickers('@HSSbot #tsla#').strict, true);
+  ['private chat: no ticker -> error none', () => {
+    assert.deepEqual(priv('salom qalaysan'), { error: 'none' });
+    assert.deepEqual(priv('narxi $5 edi'), { error: 'none' });
+    assert.deepEqual(priv('###'), { error: 'none' });
+    assert.deepEqual(priv('123'), { error: 'none' });
+    assert.deepEqual(priv('?'), { error: 'none' });
   }],
-  ['single hashtag takes one word only', () => {
-    assert.deepEqual(tickers('bugun #news bor'), ['NEWS']);
+  ['private chat: a plain word that looks like a ticker is checked', () => {
+    assert.deepEqual(priv('salom'), ok('SALOM'));
   }],
-  ['dedupe, normalize, limit', () => {
-    assert.deepEqual(tickers('#tsla tsla $TSLA#'), ['TSLA']);
-    assert.deepEqual(tickers('#brk-b, brk/a#'), ['BRK.B', 'BRK.A']);
-    const many = '#' + Array.from({ length: 25 }, (_, i) => 'A' + i).join(',') + '#';
-    const r = parseTickers(many, 20);
-    assert.equal(r.tickers.length, 20);
-    assert.equal(r.truncated, true);
+  ['more than 10 unique tickers -> error too_many', () => {
+    const eleven = 'A B C D E F G H I J K';
+    assert.deepEqual(priv(eleven), { error: 'too_many' });
+    assert.deepEqual(priv('#' + eleven + '#'), { error: 'too_many' });
+    assert.deepEqual(priv('A B C D E F G H I J'), ok('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'));
+    assert.deepEqual(priv('A A A A A A A A A A A A B'), ok('A', 'B'));
+  }],
+  ['text is cut at 300 characters', () => {
+    const r = priv('#TTD ' + ' '.repeat(400) + 'AAPL#');
+    assert.deepEqual(r, ok('TTD')); // closing '#' is cut, falls back to the hashtag rule
+  }],
+  ['group: only $TTD and #TTD# are answered', () => {
+    assert.deepEqual(grp('$TTD'), ok('TTD'));
+    assert.deepEqual(grp('#TTD#'), ok('TTD'));
+    assert.deepEqual(grp('#ttd, aapl#'), ok('TTD', 'AAPL'));
+    assert.deepEqual(grp('@HSSbot #ttd#'), ok('TTD'));
+    assert.deepEqual(grp('bugun $ttd oldim'), ok('TTD'));
+  }],
+  ['group: normal chatter is ignored', () => {
+    assert.equal(grp('TTD'), null);
+    assert.equal(grp('TTD AAPL'), null);
+    assert.equal(grp('#TTD'), null);
+    assert.equal(grp('bugun #news bor'), null);
+    assert.equal(grp('salom hammaga'), null);
+    assert.equal(grp('narxi $5 edi'), null);
+    assert.equal(grp('/start'), null);
+  }],
+  ['group: explicit format without a valid ticker -> error none', () => {
+    assert.deepEqual(grp('#123#'), { error: 'none' });
   }],
   ['normalizeTicker', () => {
-    assert.equal(normalizeTicker(' tsla. '), 'TSLA');
+    assert.equal(normalizeTicker(' ttd. '), 'TTD');
+    assert.equal(normalizeTicker('$ttd'), 'TTD');
     assert.equal(normalizeTicker('123'), null);
-    assert.equal(normalizeTicker('TOOLONGTICKER'), null);
+    assert.equal(normalizeTicker('TOOLONG'), null);
+    assert.equal(normalizeTicker('A1'), null);
   }],
   ['normalizeStatus', () => {
     assert.equal(normalizeStatus('Halal'), STATUS.HALAL);

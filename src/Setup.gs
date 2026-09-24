@@ -2,10 +2,10 @@
  * Run these once from the Apps Script editor (in this order):
  *   1. setup()           — creates the database sheet, secret, reads bot username
  *   2. Deploy → New deployment → Web app (Execute as: Me, Access: Anyone)
- *   3. setWebhook()      — points Telegram to the Web App
+ *   3. setupWebhook()    — points Telegram to the Web App (getWebhookInfo / deleteWebhook)
  *   4. setBotUi()        — command list + Mini App menu button
  *   5. installTriggers() — refreshes the cache every 4 hours
- *   6. importFromDrive() — loads the CSV from STOCKS_FILE_ID (later: /update in the bot)
+ *   6. importFromDrive() — loads the CSV from CSV_FILE_ID (later: /update in the bot)
  * All of them are safe to run again.
  */
 
@@ -15,7 +15,7 @@ function setup() {
     setCfg_('SHEET_ID', ss.getId());
     console.log('Yangi jadval yaratildi: ' + ss.getUrl());
   }
-  if (!cfg_('WEBHOOK_SECRET')) setCfg_('WEBHOOK_SECRET', Utilities.getUuid().replace(/-/g, ''));
+  if (!cfg_('WEBHOOK_SECRET')) setCfg_('WEBHOOK_SECRET', newSecret_());
 
   const ss = openDb_();
   ensureSheet_(ss, SHEETS.STOCKS, ['Ticker', 'Status', 'Company', 'Sector', 'UpdatedAt']);
@@ -28,7 +28,12 @@ function setup() {
 
   console.log('Jadval: ' + ss.getUrl());
   console.log('Bot: @' + cfg_('BOT_USERNAME'));
-  console.log('Keyingi qadam: Deploy → Web app, keyin setWebhook()');
+  console.log('Keyingi qadam: Deploy → Web app, keyin setupWebhook()');
+}
+
+/** 64 hex characters. */
+function newSecret_() {
+  return Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
 }
 
 function ensureSheet_(ss, name, header) {
@@ -42,23 +47,27 @@ function ensureSheet_(ss, name, header) {
   return sh;
 }
 
-function setWebhook() {
+function setupWebhook() {
   const base = webAppUrl_();
   if (!base || !/\/exec$/.test(base)) {
-    throw new Error('Web App URL topilmadi. Deploy qiling va WEBAPP_URL (…/exec) ni Script Properties’ga yozing.');
+    throw new Error('Web App URL topilmadi. Deploy qiling va WEB_APP_URL (…/exec) ni Script Properties’ga yozing.');
   }
+  if (!cfg_('WEBHOOK_SECRET')) setCfg_('WEBHOOK_SECRET', newSecret_());
   const res = tg_('setWebhook', {
-    url: `${base}?secret=${cfg_('WEBHOOK_SECRET')}`,
+    url: `${base}?key=${cfg_('WEBHOOK_SECRET')}`,
     allowed_updates: ['message', 'my_chat_member'],
     drop_pending_updates: true,
     max_connections: 40,
   });
-  console.log(JSON.stringify(res));
-  webhookInfo();
+  console.log(res.ok ? 'Webhook o‘rnatildi' : 'Xato: ' + res.description);
+  getWebhookInfo();
 }
 
-function webhookInfo() {
-  console.log(JSON.stringify(tg_('getWebhookInfo'), null, 2));
+/** Logs webhook status without printing the secret key. */
+function getWebhookInfo() {
+  const info = tg_('getWebhookInfo');
+  if (info.ok && info.result.url) info.result.url = info.result.url.replace(/key=[^&]+/, 'key=***');
+  console.log(JSON.stringify(info, null, 2));
 }
 
 function deleteWebhook() {
@@ -69,15 +78,14 @@ function setBotUi() {
   tg_('setMyCommands', {
     commands: [
       { command: 'start', description: 'Botni ishga tushirish' },
-      { command: 'check', description: 'Aksiyani tekshirish: /check TSLA AAPL' },
+      { command: 'check', description: 'Tickerni tekshirish: /check TTD' },
       { command: 'help', description: 'Yordam' },
-      { command: 'id', description: 'Telegram ID ni ko‘rish' },
     ],
   });
   tg_('setMyDescription', {
     description:
-      'Bu bot AQSh fond bozoridagi aksiyalarning shariatga muvofiqligini islamicly.com ma’lumotlari asosida tekshiradi.\n\n' +
-      'Masalan: #TSLA# yoki #TSLA, AAPL, TM#',
+      'Aksiya tickerini yuboring — bot uni joiz aksiyalar ro‘yxatidan tekshiradi.\n\n' +
+      'Misollar: TTD, $TTD, #TTD#, /check TTD',
   });
   const url = webAppUrl_();
   if (url) {
@@ -100,5 +108,5 @@ function installTriggers() {
 /** Quick self-test from the editor: looks up a few tickers from the current cache. */
 function testLookup() {
   console.log(JSON.stringify(getMeta()));
-  console.log(JSON.stringify(checkText('NVDA AAPL TSLA AHTE')));
+  console.log(JSON.stringify(checkText('TTD AAPL MSFT XYZ')));
 }

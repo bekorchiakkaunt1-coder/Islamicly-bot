@@ -1,63 +1,65 @@
 /**
  * Settings. Secrets live in Script Properties (Project Settings → Script Properties):
- *   BOT_TOKEN       token from @BotFather                     (required)
- *   ADMIN_IDS       admin Telegram ids, comma separated       (required for admin commands)
- *   SHEET_ID        database spreadsheet id                   (setup() creates one if empty)
- *   WEBAPP_URL      Web App /exec URL                         (optional, auto-detected)
- *   WEBHOOK_SECRET  random string checked on every update      (setup() generates it)
- *   BOT_USERNAME    bot username without @                     (setup() fills it)
- *   STOCKS_FILE_ID  Drive id of the weekly halal-list CSV        (/reload and /update import it)
+ *   BOT_TOKEN       token from @BotFather                             (required)
+ *   CSV_FILE_ID     Drive id of the halal-list CSV (Ticker,Company,Sector)
+ *   ADMIN_ID        admin Telegram user id (several: comma separated)
+ *   WEBHOOK_SECRET  long random key, checked as ?key= on every update  (setup() generates it)
+ *   WEB_APP_URL     Web App /exec URL
+ *   DATABASE_DATE   date of the list shown to users, e.g. 16.09.2026
+ *   SHEET_ID        database spreadsheet id                           (setup() creates one)
+ *   BOT_USERNAME    bot username without @                             (setup() fills it)
  *
- * The CSV is a halal list (Ticker, Company, Sector): listed = Joiz, not listed = Nojoiz.
+ * The CSV lists Joiz tickers only. A ticker missing from it is "MA’LUMOT TOPILMADI",
+ * never "NOJOIZ": NOJOIZ is shown only for rows a CSV explicitly marks non-compliant.
  */
 
 const SHEETS = Object.freeze({ STOCKS: 'Stocks', USERS: 'Users' });
 
 const LIMITS = Object.freeze({
-  MAX_TICKERS: 20,
   CACHE_TTL: 21600, // 6 h, CacheService maximum
-  CHUNK_SIZE: 90000, // CacheService value limit is 100 KB
   BROADCAST_BATCH: 25,
   BROADCAST_BUDGET_MS: 4.5 * 60 * 1000, // stay under the 6 min execution limit
 });
 
-const ISLAMICLY_URL = 'https://islamicly.com';
-
-const STATUS_LABEL = Object.freeze({
-  HALAL: '✅ Joiz',
-  NOT_HALAL: '❌ Nojoiz',
-  DOUBTFUL: '⚠️ Shubhali',
-  NOT_FOUND: '❓ Bazada topilmadi',
+/** One result line per status. */
+const STATUS_LINE = Object.freeze({
+  HALAL: (t) => `✅ ${t} — JOIZ`,
+  NOT_HALAL: (t) => `❌ ${t} — NOJOIZ`,
+  DOUBTFUL: (t) => `⚠️ ${t} — SHUBHALI`,
+  NOT_FOUND: (t) => `⚠️ ${t} — MA’LUMOT TOPILMADI`,
 });
 
 /** How statuses are written back to the Stocks sheet. */
 const STATUS_SHEET_TEXT = Object.freeze({
-  HALAL: 'Halal',
-  NOT_HALAL: 'Not Halal',
+  HALAL: 'Compliant',
+  NOT_HALAL: 'Non Compliant',
   DOUBTFUL: 'Doubtful',
 });
 
+const EXAMPLES = 'TTD\n$TTD\n#TTD#\n/check TTD';
+
 const TEXT = Object.freeze({
-  HEADER:
-    '📌 Agar aksiya halolligiga shubhangiz bo‘lsa, ' +
-    `<a href="${ISLAMICLY_URL}">islamicly.com</a> web sayti bilan solishtirib ko‘rishingiz mumkin.`,
-  BAD_FORMAT: '❗ Please send in the format <b>#TSLA#</b> or <b>#TSLA, AAPL, TM#</b>.',
-  TRUNCATED: (n) => `ℹ️ Bir xabarda faqat ${n} ta ticker tekshiriladi.`,
-  WELCOME:
+  START:
     'Assalomu alaykum! 👋\n\n' +
-    'Bu bot AQSh fond bozoridagi aksiyalarning shariatga muvofiqligini tekshiradi. ' +
-    'Ma’lumotlar <a href="' + ISLAMICLY_URL + '">islamicly.com</a> asosida va muntazam yangilanadi.\n\n' +
-    '<b>Qanday foydalanish:</b>\n' +
-    '• <code>#TSLA#</code> — bitta aksiya\n' +
-    '• <code>#TSLA, AAPL, TM#</code> — bir nechta aksiya\n' +
-    '• <code>$TSLA</code> — ham ishlaydi\n\n' +
-    'Guruhda ham xuddi shunday yozing. 🔎 Mini App orqali qidirish ham mumkin.',
+    'Aksiya tickerini yuboring. Bot uni joiz aksiyalar ro‘yxatidan tekshiradi.\n\n' +
+    'Misollar:\n' + EXAMPLES + '\n\n' +
+    'Bir nechta ticker:\nTTD, AAPL, MSFT',
+  NOT_FOUND_NOTE:
+    'Bu ticker joriy joiz aksiyalar ro‘yxatida mavjud emas.\n' +
+    'Bu natija tickerning nojoizligini anglatmaydi.',
+  NOT_FOUND_NOTE_MANY:
+    '⚠️ MA’LUMOT TOPILMADI — ticker joriy joiz aksiyalar ro‘yxatida mavjud emas. ' +
+    'Bu natija tickerning nojoizligini anglatmaydi.',
+  RESULT_HEADER: '📋 TEKSHIRUV NATIJASI',
+  NO_TICKER: '❌ Ticker aniqlanmadi\n\nMisollar:\n' + EXAMPLES,
+  // A function: INPUT lives in Parser.gs, which may load after this file.
+  TOO_MANY: () => `⚠️ Bir xabarda ko‘pi bilan ${INPUT.MAX_TICKERS} ta ticker yuboring.`,
+  TEMP_ERROR: '⚠️ Vaqtinchalik xatolik. Birozdan keyin qayta urinib ko‘ring.',
   MINI_APP_BUTTON: '🔎 Mini App',
-  UPDATE_NOTICE: (meta) =>
-    'Yangilash yakunlandi! ✅\n' +
-    'Ma’lumotlar bazasi muvaffaqiyatli yangilandi 🔄\n\n' +
-    `⏰ ${formatDate_(meta.updatedAt)}\n\n` +
-    `Hozirda joiz aksiyalar soni: <b>${meta.halal}</b> ta.`,
+  DB_UPDATED: (meta) =>
+    '✅ Baza yangilandi\n' +
+    `📊 Joiz tickerlar: ${meta.halal}\n` +
+    `📅 Baza: ${databaseDate_(meta)}`,
 });
 
 let PROPS_MEMO_ = null;
@@ -81,13 +83,22 @@ function botToken_() {
 }
 
 function isAdmin_(userId) {
-  return String(cfg_('ADMIN_IDS', ''))
+  return String(cfg_('ADMIN_ID', ''))
     .split(/[\s,]+/)
     .indexOf(String(userId)) !== -1;
 }
 
 function webAppUrl_() {
-  return cfg_('WEBAPP_URL') || ScriptApp.getService().getUrl();
+  return cfg_('WEB_APP_URL') || ScriptApp.getService().getUrl();
+}
+
+/** DATABASE_DATE property, or the date the list was last imported. */
+function databaseDate_(meta) {
+  const fromProps = cfg_('DATABASE_DATE');
+  if (fromProps) return fromProps;
+  return meta && meta.total
+    ? Utilities.formatDate(new Date(meta.updatedAt), Session.getScriptTimeZone(), 'dd.MM.yyyy')
+    : '—';
 }
 
 function formatDate_(date) {

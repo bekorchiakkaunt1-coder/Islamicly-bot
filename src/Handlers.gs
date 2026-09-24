@@ -1,8 +1,29 @@
 /** Update routing for private chats and groups. */
 
 function handleUpdate_(update) {
-  if (update.message) handleMessage_(update.message);
-  else if (update.my_chat_member) rememberChat_(update.my_chat_member.chat, update.my_chat_member.from);
+  if (update.message) {
+    const msg = update.message;
+    try {
+      handleMessage_(msg);
+    } catch (err) {
+      // Details go to the Executions log only; the user gets a short notice
+      // when the message was clearly meant for the bot.
+      console.error(err && err.stack ? err.stack : err);
+      if (addressedToBot_(msg)) {
+        try {
+          sendMessage_(msg.chat.id, TEXT.TEMP_ERROR, { replyTo: msg.message_id });
+        } catch (ignored) { /* nothing else to do */ }
+      }
+    }
+  } else if (update.my_chat_member) {
+    rememberChat_(update.my_chat_member.chat, update.my_chat_member.from);
+  }
+}
+
+function addressedToBot_(msg) {
+  const text = msg.text || '';
+  if (msg.chat.type === 'private') return true;
+  return text.charAt(0) === '/' || parseTickers(text, 'group') !== null;
 }
 
 function handleMessage_(msg) {
@@ -20,32 +41,43 @@ function handleMessage_(msg) {
   if (text.charAt(0) === '/') {
     handleCommand_(msg, text, isPrivate);
   } else {
-    const parsed = parseTickers(text, LIMITS.MAX_TICKERS);
-    if (!parsed) {
-      // In groups stay silent on normal conversation.
-      if (isPrivate) sendMessage_(chat.id, TEXT.BAD_FORMAT, { replyTo: msg.message_id });
-    } else {
-      answerTickers_(msg, parsed, isPrivate);
-    }
+    // Groups: null for normal conversation -> stay silent.
+    const parsed = parseTickers(text, isPrivate ? 'private' : 'group');
+    if (parsed) answerParsed_(msg, parsed);
   }
 
   // Bookkeeping after the reply so the user doesn't wait for sheet writes.
   rememberChat_(chat, msg.from);
 }
 
-function answerTickers_(msg, parsed, isPrivate) {
+/** Sends the result (or the input error) as a reply to the user's message. */
+function answerParsed_(msg, parsed) {
+  const replyTo = msg.message_id;
+  if (parsed.error === 'too_many') {
+    sendMessage_(msg.chat.id, TEXT.TOO_MANY(), { replyTo });
+    return;
+  }
+  if (parsed.error) {
+    sendMessage_(msg.chat.id, TEXT.NO_TICKER, { replyTo });
+    return;
+  }
   const results = lookupTickers_(parsed.tickers);
-  // "bugun #news bor" in a group is most likely not a ticker request: only answer
-  // loose hashtags when at least one of them is a listed (Joiz) stock.
-  const noneListed = results.every((r) => r.status !== STATUS.HALAL);
-  if (!isPrivate && !parsed.strict && noneListed) return;
-  sendMessage_(msg.chat.id, formatResults_(results, parsed.truncated), { replyTo: msg.message_id });
+  sendMessage_(msg.chat.id, formatResults_(results), { replyTo });
+  recordStats_(results.length);
 }
 
-function formatResults_(results, truncated) {
-  const lines = results.map((r) => `$${r.ticker.toLowerCase()} ${STATUS_LABEL[r.status]}`);
-  let html = TEXT.HEADER + '\n\n' + lines.join('\n');
-  if (truncated) html += '\n\n' + TEXT.TRUNCATED(LIMITS.MAX_TICKERS);
+/**
+ * One ticker:   "✅ TTD — JOIZ"  (or the MA’LUMOT TOPILMADI line + explanation)
+ * Several:      "📋 TEKSHIRUV NATIJASI" + one line each (+ one explanation line)
+ */
+function formatResults_(results) {
+  const lines = results.map((r) => STATUS_LINE[r.status](escapeHtml_(r.ticker)));
+  const anyNotFound = results.some((r) => r.status === STATUS.NOT_FOUND);
+  if (results.length === 1) {
+    return anyNotFound ? lines[0] + '\n\n' + TEXT.NOT_FOUND_NOTE : lines[0];
+  }
+  let html = TEXT.RESULT_HEADER + '\n\n' + lines.join('\n');
+  if (anyNotFound) html += '\n\n' + TEXT.NOT_FOUND_NOTE_MANY;
   return html;
 }
 
@@ -66,20 +98,39 @@ function handleCommand_(msg, text, isPrivate) {
   switch (command) {
     case 'start':
     case 'help':
-      sendMessage_(chatId, TEXT.WELCOME, { replyTo: isPrivate ? null : replyTo, keyboard: miniAppKeyboard_(isPrivate) });
+      sendMessage_(chatId, TEXT.START, { replyTo: isPrivate ? null : replyTo, keyboard: miniAppKeyboard_(isPrivate) });
       return;
-    case 'check': {
-      const parsed = args ? parseTickers('#' + args.replace(/#/g, ' ') + '#', LIMITS.MAX_TICKERS) : null;
-      if (!parsed) sendMessage_(chatId, TEXT.BAD_FORMAT, { replyTo });
-      else sendMessage_(chatId, formatResults_(lookupTickers_(parsed.tickers), parsed.truncated), { replyTo });
+    case 'check':
+      // /check accepts plain tickers in groups too: the command itself is the request.
+      answerParsed_(msg, parseTickers(args, 'private') || { error: 'none' });
       return;
-    }
     case 'id':
       sendMessage_(chatId, `🆔 User ID: <code>${msg.from.id}</code>\n💬 Chat ID: <code>${chatId}</code>`, { replyTo });
       return;
     default:
       if (isAdmin_(msg.from.id)) handleAdminCommand_(command, args, msg);
   }
+}
+
+/** Counters for /stats: requests answered and tickers checked. */
+function recordStats_(tickerCount) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(3000)) return; // never delay the webhook for a counter
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const stats = JSON.parse(props.getProperty('STATS') || '{"requests":0,"tickers":0}');
+    stats.requests++;
+    stats.tickers += tickerCount;
+    props.setProperty('STATS', JSON.stringify(stats));
+  } catch (err) {
+    console.warn('recordStats_ failed: ' + err);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function readStats_() {
+  return JSON.parse(PropertiesService.getScriptProperties().getProperty('STATS') || '{"requests":0,"tickers":0}');
 }
 
 /** web_app buttons only work in private chats; groups get a plain link. */

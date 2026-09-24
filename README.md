@@ -1,132 +1,165 @@
-# Islamicly-bot — Halal Stock Screener (Telegram + Google Apps Script)
+# Islamicly-bot — Ticker joizlik boti (Telegram + Google Apps Script)
 
-Telegram bot: foydalanuvchi `#TSLA#` yuboradi, bot shu xabarga javob qaytaradi:
-
-```
-📌 Agar aksiya halolligiga shubhangiz bo‘lsa, islamicly.com web sayti bilan solishtirib ko‘rishingiz mumkin.
-
-$tsla ✅ Joiz
-```
-
-Baza — halol aksiyalar ro‘yxati (CSV): ro‘yxatda bor → **✅ Joiz**, yo‘q → **❌ Nojoiz**.
-
-- Shaxsiy chatda **va guruhlarda** ishlaydi
-- Bir nechta ticker: `#TSLA, AAPL, TM#` (20 tagacha), `$TSLA`, `/check TSLA AAPL`
-- **Mini App**: qidiruv, avto-taklif, oxirgi qidiruvlar
-- Server kerak emas: hammasi **Google Apps Script** + **Google Sheet** da
-- Admin: Drive’dagi CSV’dan bazani yangilash, `/update` bilan hammaga xabar, `/stats`, `/broadcast`
-
-## Qanday ishlaydi
+Foydalanuvchi aksiya tickerini yuboradi, bot uni **joiz aksiyalar ro‘yxatidan** tekshiradi:
 
 ```
-Telegram ─webhook─> Apps Script doPost ─> parseTickers ─> CacheService (indeks) ─> sendMessage
-Mini App ─────────> Apps Script doGet  ─> MiniApp.html ─ google.script.run.checkText()
-Google Sheet: Stocks (Ticker | Status | Company | Sector | UpdatedAt), Users (ChatId | Type | ... | Status)
+✅ TTD — JOIZ
 ```
 
-Tezlik uchun butun baza siqilgan holda **CacheService**'da saqlanadi (`TSLA=H,AAPL=N,…`),
-shuning uchun har bir xabarda Google Sheet o‘qilmaydi. Kesh har 4 soatda trigger orqali yangilanadi.
+Ro‘yxat — Islamicly ma’lumotlaridan olingan Compliant kompaniyalar (CSV, Google Drive’da).
+Ro‘yxatda yo‘q ticker **nojoiz degani emas**, bot uni "MA’LUMOT TOPILMADI" deydi.
+Chart, narx, signal va boshqa trading funksiyalari yo‘q.
 
-| Fayl | Vazifasi |
-|---|---|
-| `src/Main.gs` | `doPost` (webhook), `doGet` (Mini App), dublikat update’larni filtrlash |
-| `src/Parser.gs` | Matndan tickerlarni ajratish, statuslarni normallashtirish (toza funksiyalar) |
-| `src/Data.gs` | Sheet → kesh indeksi, qidiruv, Mini App funksiyalari |
-| `src/Handlers.gs` | Xabarlar, buyruqlar, guruh mantiqi, foydalanuvchilarni yozish |
-| `src/Admin.gs` | `/stats`, `/reload`, `/update`, `/broadcast`, CSV import |
-| `src/Telegram.gs` | Bot API wrapper |
-| `src/Setup.gs` | Bir martalik sozlash funksiyalari |
-| `src/Config.gs` | Sozlamalar va bot matnlari |
-| `src/MiniApp.html` | Mini App interfeysi |
+## Input va javoblar
 
-## O‘rnatish
+### Qaysi xabarga javob beriladi
 
-### 1. Bot yaratish (@BotFather)
-1. `/newbot` → token oling.
-2. `/setprivacy` → botni tanlang → **Disable**. Busiz bot guruhdagi `#TSLA#` xabarlarini ko‘rmaydi
-   (yoki botni guruhda admin qiling).
-3. O‘z Telegram ID’ingizni bilish uchun: botni ishga tushirgandan keyin `/id` yuboring
-   (yoki @userinfobot).
+| Yuborilgan xabar | Shaxsiy chat | Guruh |
+|---|---|---|
+| `TTD`, `ttd` | ✅ | — (jim) |
+| `TTD, AAPL, MSFT` yoki `TTD AAPL MSFT` | ✅ | — (jim) |
+| `$TTD` (matn ichida ham) | ✅ | ✅ |
+| `#TTD#`, `#TTD, AAPL#` | ✅ | ✅ |
+| `/check TTD` | ✅ | ✅ |
+| `#TTD` (bitta #) | ✅ | — (jim) |
+| `salom qalaysan` | ❌ Ticker aniqlanmadi | — (jim) |
 
-### 2. Apps Script loyihasi
-**A variant (brauzerda):** [script.google.com](https://script.google.com) → New project →
-`src/` ichidagi har bir faylni xuddi shu nom bilan yarating (`.gs` → Script, `MiniApp` → HTML).
-Project Settings → "Show appsscript.json" ni yoqib, `src/appsscript.json` mazmunini qo‘ying.
+- Kichik harf katta harfga aylantiriladi (`ttd` → `TTD`), takrorlar bir marta tekshiriladi.
+- Bir xabarda ko‘pi bilan **10** ta ticker; xabarning faqat birinchi 300 belgisi o‘qiladi.
+- Guruhda bot javobni foydalanuvchi xabariga reply qilib yuboradi.
 
-**B variant (clasp):**
-```bash
-npm i -g @google/clasp && clasp login
-clasp create --type standalone --title "HSS bot" --rootDir src
-clasp push
+### Javoblar
+Joiz:
 ```
-
-### 3. Script Properties
-Project Settings → Script Properties:
-
-| Kalit | Qiymat |
-|---|---|
-| `BOT_TOKEN` | BotFather bergan token |
-| `ADMIN_IDS` | Admin ID’lari, vergul bilan: `123456789,987654321` |
-| `SHEET_ID` | (ixtiyoriy) mavjud jadval ID’si. Bo‘sh bo‘lsa `setup()` yangisini yaratadi |
-| `STOCKS_FILE_ID` | Drive’dagi CSV fayl ID’si (havoladagi `/d/` va `/view` orasidagi qism) |
-
-### 4. Ishga tushirish
-1. Editorda `setup` funksiyasini tanlab **Run** bosing (ruxsatlarni bering). Logda jadval havolasi chiqadi.
-2. **Deploy → New deployment → Web app**: *Execute as: Me*, *Who has access: Anyone* → Deploy.
-   `…/exec` bilan tugaydigan URL’ni `WEBAPP_URL` sifatida Script Properties’ga yozing.
-3. `setWebhook` → Run. Logda `"ok":true` va `getWebhookInfo` chiqadi.
-4. `setBotUi` → Run (buyruqlar ro‘yxati va “Tekshirish” Mini App tugmasi).
-5. `installTriggers` → Run (kesh har 4 soatda yangilanadi).
-6. `STOCKS_FILE_ID` ni yozib, `importFromDrive` → Run. Logda `… ta joiz` chiqadi.
-
-> Kodni o‘zgartirgandan keyin: **Deploy → Manage deployments → Edit → Version: New version**.
-> Shunda URL o‘zgarmaydi va webhookni qayta o‘rnatish shart emas.
-
-### 5. Bazani to‘ldirish (har hafta)
-CSV formati — halol aksiyalar ro‘yxati, birinchi qatorda sarlavha:
+✅ TTD — JOIZ
 ```
-Ticker,Company,Sector
-NVDA,NVIDIA Corp,Technology
+Ro‘yxatda yo‘q:
 ```
-Ro‘yxatdagi hamma aksiya **Joiz**, ro‘yxatda yo‘q aksiya **Nojoiz** deb javob beriladi.
-(Agar CSV’da `Status` ustuni bo‘lsa, u ham tushuniladi: `Halal`/`Not Halal`/`Doubtful`.)
+⚠️ XYZ — MA’LUMOT TOPILMADI
 
-**Asosiy usul — Drive:**
-1. Yangi CSV’ni Google Drive’ga yuklang (masalan `stocks_cleaned_22.09.csv`).
-2. Havoladan ID’ni oling: `https://drive.google.com/file/d/`**`1MKKfu…EIaZ`**`/view` → Script Properties → `STOCKS_FILE_ID`.
-3. Botga `/update` yuboring — bot faylni o‘qiydi, keshni yangilaydi va hammaga
-   "Yangilash yakunlandi … joiz aksiyalar soni: N ta" xabarini yuboradi.
-   Xabarsiz yangilash: `/reload`. Birinchi marta editordan `importFromDrive` ni ham ishga tushirsa bo‘ladi.
+Bu ticker joriy joiz aksiyalar ro‘yxatida mavjud emas.
+Bu natija tickerning nojoizligini anglatmaydi.
+```
+Bir nechta ticker:
+```
+📋 TEKSHIRUV NATIJASI
 
-**Qo‘shimcha usul:** `.csv` faylni botga shaxsiy chatda yuborish (faqat admin).
+✅ TTD — JOIZ
+✅ AAPL — JOIZ
+⚠️ XYZ — MA’LUMOT TOPILMADI
 
-### 6. Guruhga qo‘shish
-Botni guruhga qo‘shing. Bot faqat ticker formatidagi xabarlarga javob beradi, oddiy suhbatga aralashmaydi.
+⚠️ MA’LUMOT TOPILMADI — ticker joriy joiz aksiyalar ro‘yxatida mavjud emas. Bu natija tickerning nojoizligini anglatmaydi.
+```
+Ticker aniqlanmasa — `❌ Ticker aniqlanmadi` + misollar; 10 tadan ko‘p — `⚠️ Bir xabarda ko‘pi bilan 10 ta ticker yuboring.`;
+texnik xato — `⚠️ Vaqtinchalik xatolik…` (tafsilot faqat Apps Script Executions logida).
+
+`❌ XYZ — NOJOIZ` faqat CSV’da `Status` ustuni bo‘lib, ticker aniq "Non Compliant" deb belgilangan bo‘lsa chiqadi
+(kelajakdagi alohida nojoiz baza uchun). Hozirgi CSV’da bunday ustun yo‘q.
 
 ## Buyruqlar
 
 | Buyruq | Kim | Tavsif |
 |---|---|---|
-| `#TSLA#`, `#TSLA, AAPL, TM#`, `$TSLA` | hamma | Tekshirish |
-| `/check TSLA AAPL` | hamma | Tekshirish (buyruq ko‘rinishida) |
 | `/start`, `/help` | hamma | Yo‘riqnoma + Mini App tugmasi |
-| `/id` | hamma | User ID va Chat ID |
-| `/stats` | admin | Baza va foydalanuvchilar statistikasi |
-| `/reload` | admin | `STOCKS_FILE_ID` dagi CSV’ni yuklash (bo‘lmasa Sheet’dan) |
-| `/update` | admin | `/reload` + hammaga “Yangilash yakunlandi” xabari |
-| `/broadcast matn` | admin | Hammaga xabar (HTML mumkin). Avval sizga namuna keladi |
+| `/check TTD` | hamma | Tekshirish |
+| `/id` | hamma | User ID va Chat ID (ADMIN_ID ni bilish uchun) |
+| `/reload` | admin | `CSV_FILE_ID` dagi CSV’ni qayta o‘qish |
+| `/health` | admin | Bot, CSV fayl va baza holati |
+| `/stats` | admin | Joiz tickerlar, jami so‘rovlar, tekshirilgan tickerlar, foydalanuvchilar |
+| `/update` | admin | `/reload` + hammaga "✅ Baza yangilandi" xabari |
+| `/broadcast matn` | admin | Hammaga xabar (avval sizga namuna keladi) |
 | `/cancel` | admin | Yuborishni to‘xtatish |
-| `.csv` fayl | admin | Bazani to‘liq almashtirish (Drive’siz) |
+| `.csv` fayl | admin | Drive’siz bazani almashtirish |
+
+Qo‘shimcha: **Mini App** (ticker qidiruv, takliflar, oxirgi qidiruvlar) — xuddi shu qoidalar bilan.
+
+## Qanday ishlaydi
+
+```
+Telegram ─webhook─> Apps Script doPost (?key=WEBHOOK_SECRET) ─> parseTickers ─> CacheService ─> sendMessage
+/reload ─> Drive CSV (CSV_FILE_ID) ─> Stocks varag‘i ─> CacheService (A, B, C… harflar bo‘yicha)
+Mini App ─> doGet ─> MiniApp.html ─ google.script.run.checkText()
+```
+
+Har bir xabarda faqat kerakli harf bo‘lagi keshdan o‘qiladi (Sheet ham, Drive ham o‘qilmaydi).
+Kesh yo‘qolsa avtomatik qayta quriladi; trigger uni har 4 soatda yangilaydi.
+
+| Fayl | Vazifasi |
+|---|---|
+| `src/Main.gs` | `doPost` (webhook, kalit tekshiruvi, takroriy update filtri), `doGet` (Mini App) |
+| `src/Parser.gs` | Input qoidalari, CSV parser (toza funksiyalar, Node’da testlanadi) |
+| `src/Data.gs` | Drive CSV → Sheet → kesh, qidiruv |
+| `src/Handlers.gs` | Javoblar, guruh qoidalari, statistika |
+| `src/Admin.gs` | Admin buyruqlari, CSV yuklash, broadcast |
+| `src/Config.gs` | Barcha matnlar va sozlamalar |
+| `src/Setup.gs` | Bir martalik sozlash funksiyalari |
+| `src/Telegram.gs` | Bot API wrapper |
+| `src/MiniApp.html` | Mini App |
+
+## O‘rnatish (Mac)
+
+### 1. Bot (@BotFather)
+1. `/newbot` → token.
+2. `/setprivacy` → botni tanlang → **Disable** (busiz bot guruhdagi `$TTD`, `#TTD#` xabarlarini ko‘rmaydi).
+
+### 2. CSV
+CSV’ni Google Drive’ga yuklang. Format:
+```
+Ticker,Company,Sector
+TTD,Trade Desk Inc,Technology
+AAPL,Apple Inc,Technology
+```
+File ID — havoladagi `/d/` va `/view` orasidagi qism:
+`https://drive.google.com/file/d/`**`1MKKfu…EIaZ`**`/view`
+
+### 3. Apps Script loyihasi
+```bash
+npm i -g @google/clasp && clasp login
+clasp create --type standalone --title "Ticker joizlik bot" --rootDir src
+clasp push
+```
+(yoki script.google.com’da `src/` dagi har bir faylni xuddi shu nom bilan yarating;
+`appsscript.json` uchun Project Settings → "Show appsscript.json").
+
+### 4. Script Properties
+Project Settings → Script Properties:
+
+| Kalit | Qiymat |
+|---|---|
+| `BOT_TOKEN` | BotFather bergan token |
+| `CSV_FILE_ID` | Drive’dagi CSV ID’si |
+| `ADMIN_ID` | Sizning raqamli Telegram ID’ingiz (bir nechta bo‘lsa vergul bilan) |
+| `DATABASE_DATE` | Baza sanasi, masalan `16.09.2026` |
+| `WEB_APP_URL` | 6-qadamdan keyin yoziladi |
+| `WEBHOOK_SECRET` | yozish shart emas — `setup()` 64 belgili kalit yaratadi |
+
+`BOT_TOKEN` va `WEBHOOK_SECRET` kodda yozilmaydi va hech kimga ko‘rsatilmaydi.
+
+### 5. Sinov (editorda Run)
+1. `setup` — jadval, maxfiy kalit, bot nomi (ruxsatlarni bering).
+2. `importFromDrive` — logda `… ta joiz`.
+3. `testLookup` — `TTD AAPL MSFT XYZ` natijasi logda.
+
+### 6. Deploy va webhook
+1. **Deploy → New deployment → Web app**: *Execute as: Me*, *Who has access: Anyone*.
+2. `…/exec` URL’ni `WEB_APP_URL` ga yozing.
+3. `setupWebhook` → Run, keyin `getWebhookInfo` — xato bo‘lmasligi kerak (kalit logda `***` bo‘lib ko‘rinadi).
+4. `setBotUi` (buyruqlar ro‘yxati + Mini App tugmasi), `installTriggers` (kesh har 4 soatda).
+5. Telegram’da: `/start`, `TTD`, `XYZ`, `TTD, AAPL, MSFT`; guruhda `$TTD` va oddiy xabar (bot jim turishi kerak).
+
+> `doPost` ni editordan qo‘lda ishga tushirmang — u faqat Telegram uchun.
+> Kodni o‘zgartirgandan keyin: **Deploy → Manage deployments → Edit → Version: New version** (URL o‘zgarmaydi).
+
+### Har hafta bazani yangilash
+1. Yangi CSV’ni Drive’ga yuklang, ID’sini `CSV_FILE_ID` ga, sanasini `DATABASE_DATE` ga yozing.
+2. Botga `/reload` (jim) yoki `/update` (hammaga xabar).
 
 ## Test
 ```bash
 node tests/parser.test.js
 ```
-Apps Script editorda: `testLookup` — bir nechta tickerni tekshiradi.
 
 ## Eslatmalar
-- Apps Script webhookka 302 qaytaradi; Telegram ba’zan update’ni qayta yuboradi. `update_id` 10 daqiqa
-  keshda saqlanadi, shuning uchun takroriy javob bo‘lmaydi.
-- Apps Script header o‘qiy olmaydi, shuning uchun webhook maxfiy kaliti URL’da (`?secret=`) tekshiriladi.
+- Apps Script webhookka 302 qaytaradi, Telegram update’ni qayta yuborishi mumkin; `update_id` 10 daqiqa eslab qolinadi.
+- Apps Script header o‘qiy olmaydi, shuning uchun webhook kaliti URL’da (`?key=`) tekshiriladi.
 - Mini App Google iframe ichida ochiladi, shuning uchun Telegram mavzusi o‘rniga tizim (light/dark) mavzusi ishlatiladi.
-- Yanada tezroq javob kerak bo‘lsa: Cloudflare Worker orqali webhookni proxy qilib, Telegram’ga darhol 200 qaytarish mumkin.

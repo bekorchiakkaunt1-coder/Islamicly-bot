@@ -11,72 +11,89 @@ const STATUS = Object.freeze({
   NOT_FOUND: 'NOT_FOUND',
 });
 
-const TICKER_RE = /^[A-Z][A-Z0-9.]{0,9}$/;
+const INPUT = Object.freeze({ MAX_TICKERS: 10, MAX_TEXT: 300 });
 
-/** "brk-b" -> "BRK.B", "$tsla," -> "TSLA", invalid -> null. */
+// 1-5 letters with an optional class suffix: TTD, AAPL, BRK.B
+const TICKER_RE = /^[A-Z]{1,5}(\.[A-Z]{1,2})?$/;
+
+/** "brk-b" -> "BRK.B", "$ttd," -> "TTD", invalid -> null. */
 function normalizeTicker(raw) {
   if (raw === null || raw === undefined) return null;
   const t = String(raw)
     .trim()
     .toUpperCase()
-    .replace(/^\$+/, '')
+    .replace(/^[$#]+/, '')
     .replace(/[-/]/g, '.')
     .replace(/[.,;:!?]+$/, '');
   return TICKER_RE.test(t) ? t : null;
 }
 
 /**
- * Supported formats:
- *   #TSLA#            #TSLA, AAPL, TM#       multi-line "#wing\nUamy\nTtd\n#"
- *   #TSLA             $TSLA  (anywhere in text)
- * Returns { tickers, strict, truncated } or null when the text is not a
- * ticker request. `strict` means the whole message is in the bot format
- * (used in groups to avoid answering random hashtags).
+ * Reads tickers from a message.
+ *
+ *   format            private chat   group
+ *   TTD / TTD AAPL    yes            ignored
+ *   #TTD              yes            ignored
+ *   $TTD              yes            yes
+ *   #TTD, AAPL#       yes            yes
+ *
+ * mode: 'private' | 'group'. Commands (/check) are handled by the caller,
+ * which passes the arguments here in 'private' mode.
+ *
+ * Returns
+ *   null                   not addressed to the bot (group chatter) -> stay silent
+ *   { error: 'none' }      addressed to the bot but no valid ticker
+ *   { error: 'too_many' }  more than INPUT.MAX_TICKERS unique tickers
+ *   { tickers: [...] }     unique, upper-case, in message order
  */
-function parseTickers(text, maxCount) {
-  const limit = maxCount || 20;
+function parseTickers(text, mode) {
+  const isGroup = mode === 'group';
   if (typeof text !== 'string') return null;
-  const src = text.replace(/@\w+/g, ' ').trim();
+  const src = text.slice(0, INPUT.MAX_TEXT).replace(/@\w+/g, ' ').trim();
   if (!src || src.charAt(0) === '/') return null;
 
-  const raw = [];
-  let strict = false;
+  let raw = null; // tokens from an explicit bot format
 
   const first = src.indexOf('#');
   const last = src.lastIndexOf('#');
   if (first !== -1 && last > first) {
-    raw.push.apply(raw, src.slice(first + 1, last).split(/[\s,;#]+/));
-    strict = first === 0 && last === src.length - 1;
-  } else if (first !== -1) {
-    // A single '#': behave like a hashtag and take only the word after it.
-    const m = src.slice(first + 1).match(/^\s*(\$?[A-Za-z][A-Za-z0-9.\-/]*)/);
-    if (m) raw.push(m[1]);
-    strict = /^#\s*\S+$/.test(src);
+    raw = src.slice(first + 1, last).split(/[\s,;#]+/);
   }
 
-  const dollarRe = /(^|[^A-Za-z0-9])\$([A-Za-z][A-Za-z0-9.\-]{0,9})(?![A-Za-z0-9])/g;
+  const dollarRe = /(^|[^A-Za-z0-9])\$([A-Za-z][A-Za-z.\-]{0,7})(?![A-Za-z0-9])/g;
   let m;
   while ((m = dollarRe.exec(src)) !== null) {
-    raw.push(m[2]);
-    strict = true;
+    (raw = raw || []).push(m[2]);
+  }
+
+  if (!raw && isGroup) return null;
+
+  if (!raw && first !== -1) {
+    // Private chat, single '#': take the word right after it ("#TTD").
+    const h = src.slice(first + 1).match(/^\s*([A-Za-z][A-Za-z.\-/]*)/);
+    if (!h) return { error: 'none' };
+    raw = [h[1]];
+  }
+
+  if (!raw) {
+    // Private chat, plain text: every word has to look like a ticker,
+    // so "salom qalaysan" is not mistaken for two tickers.
+    raw = src.split(/[\s,;]+/).filter(Boolean);
+    if (!raw.every((w) => normalizeTicker(w))) return { error: 'none' };
   }
 
   const seen = {};
   const tickers = [];
-  for (let i = 0; i < raw.length; i++) {
-    const t = normalizeTicker(raw[i]);
+  raw.forEach((r) => {
+    const t = normalizeTicker(r);
     if (t && !seen[t]) {
       seen[t] = true;
       tickers.push(t);
     }
-  }
-  if (!tickers.length) return null;
-
-  return {
-    tickers: tickers.slice(0, limit),
-    strict: strict,
-    truncated: tickers.length > limit,
-  };
+  });
+  if (!tickers.length) return { error: 'none' };
+  if (tickers.length > INPUT.MAX_TICKERS) return { error: 'too_many' };
+  return { tickers: tickers };
 }
 
 /**

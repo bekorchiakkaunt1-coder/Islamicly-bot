@@ -1,17 +1,19 @@
 /**
- * Stock database: Google Sheet "Stocks" (Ticker | Status | Company | Sector | UpdatedAt).
- * The source CSV is a halal list, so a ticker missing from a loaded index is Nojoiz.
+ * Stock database: Google Sheet "Stocks" (Ticker | Status | Company | Sector | UpdatedAt),
+ * filled from the CSV in Drive (CSV_FILE_ID). The CSV lists Joiz tickers only, so a
+ * ticker that is not in it is NOT_FOUND ("MA’LUMOT TOPILMADI"), never NOJOIZ.
  *
- * Hot path never touches the sheet: the whole index is packed into a compact
- * string ("TSLA=H,AAPL=N,...") and stored in CacheService in ~90 KB chunks.
- * A cache miss (expired / first run) rebuilds it from the sheet once.
+ * Hot path never touches the sheet: tickers are grouped by first letter and each
+ * group is stored in CacheService as a compact string ("TTD=H,TSLA=H,..."), so a
+ * lookup reads only the letters it needs. A missing cache is rebuilt from the sheet.
  */
 
 const STATUS_CODE_ = Object.freeze({ HALAL: 'H', NOT_HALAL: 'N', DOUBTFUL: 'D' });
 const CODE_STATUS_ = Object.freeze({ H: 'HALAL', N: 'NOT_HALAL', D: 'DOUBTFUL' });
 const META_KEY_ = 'idx_meta';
 
-let INDEX_MEMO_ = null; // per-execution memo: { map, meta }
+let LETTER_MEMO_ = {}; // per-execution memo: { A: { AAPL: 'HALAL', ... }, ... }
+let META_MEMO_ = null;
 
 function openDb_() {
   const id = cfg_('SHEET_ID');
@@ -25,50 +27,77 @@ function getSheet_(name) {
   return sh;
 }
 
-/** Trigger / editor entry point: always rebuilds the index from the sheet. */
+/** Trigger / editor entry point: always rebuilds the cache from the sheet. */
 function rebuildCache() {
   return rebuildIndex_(true).meta;
 }
 
-function getIndex_() {
-  if (INDEX_MEMO_) return INDEX_MEMO_;
-  INDEX_MEMO_ = loadIndexFromCache_() || rebuildIndex_(false);
-  return INDEX_MEMO_;
+function letterKey_(meta, letter) {
+  return `idx_${meta.ver}_${letter}`;
 }
 
-function loadIndexFromCache_() {
-  const cache = CacheService.getScriptCache();
-  const metaRaw = cache.get(META_KEY_);
-  if (!metaRaw) return null;
-  const meta = JSON.parse(metaRaw);
-  const keys = [];
-  for (let i = 0; i < meta.chunks; i++) keys.push(`idx_${meta.ver}_${i}`);
-  const got = keys.length ? cache.getAll(keys) : {};
+function unpack_(chunk) {
   const map = {};
-  for (let i = 0; i < keys.length; i++) {
-    const chunk = got[keys[i]];
-    if (chunk === undefined || chunk === null) return null;
+  if (chunk) {
     chunk.split(',').forEach((pair) => {
       const eq = pair.indexOf('=');
       if (eq > 0) map[pair.slice(0, eq)] = CODE_STATUS_[pair.slice(eq + 1)];
     });
   }
-  return { map, meta };
+  return map;
+}
+
+/**
+ * Status maps for the given first letters, merged. Letters without tickers
+ * give nothing. Rebuilds the cache when the meta or a letter chunk is missing.
+ */
+function lettersMap_(letters) {
+  const want = letters.filter((l, i) => letters.indexOf(l) === i);
+  const merged = {};
+  const need = want.filter((l) => !LETTER_MEMO_[l]);
+
+  if (need.length) {
+    const cache = CacheService.getScriptCache();
+    const metaRaw = cache.get(META_KEY_);
+    let meta = metaRaw ? JSON.parse(metaRaw) : null;
+    let got = null;
+    if (meta) {
+      const keys = need.filter((l) => meta.letters.indexOf(l) !== -1).map((l) => letterKey_(meta, l));
+      got = keys.length ? cache.getAll(keys) : {};
+      if (keys.some((k) => got[k] === undefined || got[k] === null)) meta = null;
+    }
+    if (!meta) {
+      const index = rebuildIndex_(false);
+      need.forEach((l) => (LETTER_MEMO_[l] = index.letters[l] || {}));
+    } else {
+      META_MEMO_ = meta;
+      need.forEach((l) => (LETTER_MEMO_[l] = unpack_(got[letterKey_(meta, l)])));
+    }
+  }
+  want.forEach((l) => Object.assign(merged, LETTER_MEMO_[l]));
+  return merged;
 }
 
 function rebuildIndex_(force) {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
+    const cache = CacheService.getScriptCache();
     // Another execution may have rebuilt it while we waited for the lock.
-    if (!force) {
-      const cached = loadIndexFromCache_();
-      if (cached) return cached;
+    if (!force && cache.get(META_KEY_)) {
+      const meta = JSON.parse(cache.get(META_KEY_));
+      const got = cache.getAll(meta.letters.map((l) => letterKey_(meta, l)));
+      if (meta.letters.every((l) => got[letterKey_(meta, l)])) {
+        const letters = {};
+        meta.letters.forEach((l) => (letters[l] = unpack_(got[letterKey_(meta, l)])));
+        return { letters, meta };
+      }
     }
     const index = readIndexFromSheet_();
     saveIndexToCache_(index);
     PropertiesService.getScriptProperties().setProperty('INDEX_META', JSON.stringify(index.meta));
-    INDEX_MEMO_ = index;
+    LETTER_MEMO_ = Object.assign({}, index.letters);
+    META_MEMO_ = index.meta;
     return index;
   } finally {
     lock.releaseLock();
@@ -78,57 +107,60 @@ function rebuildIndex_(force) {
 function readIndexFromSheet_() {
   const sh = getSheet_(SHEETS.STOCKS);
   const lastRow = sh.getLastRow();
-  const map = {};
+  const letters = {};
+  const meta = {
+    ver: Date.now().toString(36), letters: [], total: 0, halal: 0, notHalal: 0, doubtful: 0, updatedAt: Date.now(),
+  };
   if (lastRow >= 2) {
-    const values = sh.getRange(2, 1, lastRow - 1, 2).getValues();
-    for (let i = 0; i < values.length; i++) {
-      const ticker = normalizeTicker(values[i][0]);
-      const status = normalizeStatus(values[i][1]);
-      if (ticker && status) map[ticker] = status;
-    }
+    sh.getRange(2, 1, lastRow - 1, 2).getValues().forEach((row) => {
+      const ticker = normalizeTicker(row[0]);
+      const status = normalizeStatus(row[1]);
+      if (!ticker || !status) return;
+      const l = ticker.charAt(0);
+      (letters[l] = letters[l] || {})[ticker] = status;
+    });
   }
-  const meta = { ver: Date.now().toString(36), chunks: 0, total: 0, halal: 0, notHalal: 0, doubtful: 0, updatedAt: Date.now() };
-  Object.keys(map).forEach((t) => {
-    meta.total++;
-    if (map[t] === STATUS.HALAL) meta.halal++;
-    else if (map[t] === STATUS.NOT_HALAL) meta.notHalal++;
-    else meta.doubtful++;
+  meta.letters = Object.keys(letters).sort();
+  meta.letters.forEach((l) => {
+    Object.keys(letters[l]).forEach((t) => {
+      meta.total++;
+      const s = letters[l][t];
+      if (s === STATUS.HALAL) meta.halal++;
+      else if (s === STATUS.NOT_HALAL) meta.notHalal++;
+      else meta.doubtful++;
+    });
   });
-  return { map, meta };
+  return { letters, meta };
 }
 
 function saveIndexToCache_(index) {
-  const chunks = [];
-  let cur = '';
-  Object.keys(index.map).forEach((t) => {
-    const pair = t + '=' + STATUS_CODE_[index.map[t]];
-    if (cur.length + pair.length + 1 > LIMITS.CHUNK_SIZE) {
-      chunks.push(cur);
-      cur = '';
-    }
-    cur += (cur ? ',' : '') + pair;
-  });
-  if (cur) chunks.push(cur);
-
-  index.meta.chunks = chunks.length;
-  const entries = {};
-  chunks.forEach((c, i) => (entries[`idx_${index.meta.ver}_${i}`] = c));
   const cache = CacheService.getScriptCache();
-  if (chunks.length) cache.putAll(entries, LIMITS.CACHE_TTL);
+  const oldRaw = cache.get(META_KEY_);
+
+  const entries = {};
+  index.meta.letters.forEach((l) => {
+    const map = index.letters[l];
+    entries[letterKey_(index.meta, l)] = Object.keys(map).map((t) => t + '=' + STATUS_CODE_[map[t]]).join(',');
+  });
+  if (index.meta.letters.length) cache.putAll(entries, LIMITS.CACHE_TTL);
   // Meta goes last so readers never see a version whose chunks are missing.
   cache.put(META_KEY_, JSON.stringify(index.meta), LIMITS.CACHE_TTL);
+
+  if (oldRaw) {
+    const old = JSON.parse(oldRaw);
+    if (old.ver !== index.meta.ver && old.letters) cache.removeAll(old.letters.map((l) => letterKey_(old, l)));
+  }
 }
 
 function lookupTickers_(tickers) {
-  const index = getIndex_();
-  // An empty index means the database was never loaded: don't call everything Nojoiz.
-  const missing = index.meta.total ? STATUS.NOT_HALAL : STATUS.NOT_FOUND;
-  return tickers.map((t) => ({ ticker: t, status: index.map[t] || missing }));
+  const map = lettersMap_(tickers.map((t) => t.charAt(0)));
+  return tickers.map((t) => ({ ticker: t, status: map[t] || STATUS.NOT_FOUND }));
 }
 
 function indexMeta_() {
+  if (META_MEMO_) return META_MEMO_;
   const raw = PropertiesService.getScriptProperties().getProperty('INDEX_META');
-  return raw ? JSON.parse(raw) : getIndex_().meta;
+  return raw ? JSON.parse(raw) : rebuildIndex_(false).meta;
 }
 
 /** Replaces the Stocks sheet with rows [[ticker, STATUS, company, sector], ...] and rebuilds the cache. */
@@ -144,7 +176,7 @@ function replaceStocks_(rows) {
 
 /** CSV text -> Stocks sheet + cache. Throws with a readable (Uzbek) message on bad input. */
 function importStocksCsv_(csvText) {
-  const text = String(csvText || '').replace(/^\uFEFF/, '');
+  const text = String(csvText || '').replace(/^﻿/, '');
   const firstLine = text.split(/\r?\n/, 1)[0];
   const delimiter = firstLine.indexOf(';') > -1 && firstLine.indexOf(',') === -1 ? ';' : ',';
   const parsed = parseStocksCsv(Utilities.parseCsv(text, delimiter));
@@ -153,32 +185,31 @@ function importStocksCsv_(csvText) {
   return { meta: replaceStocks_(parsed.rows), skipped: parsed.skipped };
 }
 
-/** Imports the CSV whose Drive id is in STOCKS_FILE_ID. Run from the editor or via /reload, /update. */
+/** Imports the CSV whose Drive id is in CSV_FILE_ID. Run from the editor or via /reload, /update. */
 function importFromDrive() {
-  const id = cfg_('STOCKS_FILE_ID');
-  if (!id) throw new Error('STOCKS_FILE_ID Script Properties’da yo‘q');
+  const id = cfg_('CSV_FILE_ID');
+  if (!id) throw new Error('CSV_FILE_ID Script Properties’da yo‘q');
   const file = DriveApp.getFileById(id.trim());
   const result = importStocksCsv_(file.getBlob().getDataAsString('UTF-8'));
   result.fileName = file.getName();
-  console.log(`${result.fileName}: ${result.meta.total} ta joiz, ${result.skipped} ta qator o‘tkazildi`);
+  console.log(`${result.fileName}: ${result.meta.halal} ta joiz, ${result.skipped} ta qator o‘tkazildi`);
   return result;
 }
 
 /* ---------- Functions called from the Mini App via google.script.run ---------- */
 
-/** Free text from the Mini App ("tsla aapl", "#TSLA, TM#") -> results. */
+/** Free text from the Mini App ("ttd aapl", "#TTD, AAPL#") -> results, same rules as a private chat. */
 function checkText(text) {
-  const clean = String(text || '').slice(0, 500).replace(/#/g, ' ');
-  const parsed = parseTickers('#' + clean + '#', LIMITS.MAX_TICKERS);
-  if (!parsed) return { results: [], truncated: false };
-  return { results: lookupTickers_(parsed.tickers), truncated: parsed.truncated };
+  const parsed = parseTickers(String(text || ''), 'private');
+  if (!parsed || parsed.error) return { results: [], error: parsed ? parsed.error : 'none' };
+  return { results: lookupTickers_(parsed.tickers) };
 }
 
 /** Prefix suggestions for the search box. */
 function searchTickers(prefix) {
   const p = String(prefix || '').trim().toUpperCase().replace(/[-/]/g, '.');
-  if (!/^[A-Z][A-Z0-9.]{0,9}$/.test(p)) return [];
-  const map = getIndex_().map;
+  if (!/^[A-Z][A-Z.]{0,7}$/.test(p)) return [];
+  const map = lettersMap_([p.charAt(0)]);
   return Object.keys(map)
     .filter((t) => t.indexOf(p) === 0)
     .sort((a, b) => a.length - b.length || (a < b ? -1 : 1))
@@ -188,5 +219,5 @@ function searchTickers(prefix) {
 
 function getMeta() {
   const meta = indexMeta_();
-  return { total: meta.total, halal: meta.halal, updatedAt: meta.total ? formatDate_(meta.updatedAt) : null };
+  return { total: meta.total, halal: meta.halal, date: databaseDate_(meta) };
 }
