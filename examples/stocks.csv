@@ -1,4 +1,3 @@
-Ticker,Status,Company
-EXAMPLE,Halal,Namuna qator — o'zingizning ma'lumotlaringiz bilan almashtiring
-EXAMPL2,Not Halal,Namuna
-EXAMPL3,Doubtful,Namuna
+Ticker,Company,Sector
+EXAMPLE,Namuna kompaniya,Technology
+EXAMPL2,"Namuna, Inc",Healthcare

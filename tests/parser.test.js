@@ -6,9 +6,10 @@ const vm = require('node:vm');
 
 const code = fs.readFileSync(path.join(__dirname, '..', 'src', 'Parser.gs'), 'utf8');
 const api = vm.runInNewContext(
-  code + '\n;({ parseTickers, normalizeTicker, normalizeStatus, STATUS })',
+  code + '\n;({ parseTickers, normalizeTicker, normalizeStatus, parseStocksCsv, STATUS })',
 );
-const { parseTickers, normalizeTicker, normalizeStatus, STATUS } = api;
+const { parseTickers, normalizeTicker, normalizeStatus, parseStocksCsv, STATUS } = api;
+const plain = (x) => JSON.parse(JSON.stringify(x));
 
 const tickers = (text) => {
   const r = parseTickers(text);
@@ -67,6 +68,30 @@ const cases = [
     assert.equal(normalizeStatus('Questionable'), STATUS.DOUBTFUL);
     assert.equal(normalizeStatus(''), null);
     assert.equal(normalizeStatus('n/a'), null);
+  }],
+  ['parseStocksCsv: halal list without Status column', () => {
+    // Same shape as stocks_cleaned_22.09.csv (rows parsed like Utilities.parseCsv).
+    const r = plain(parseStocksCsv([
+      ['Ticker', 'Company', 'Sector'],
+      ['NVDA', 'NVIDIA Corp', 'Technology'],
+      ['GILD', 'Gilead Sciences, Inc', 'Healthcare'],
+      ['brk-b', 'Berkshire', 'Financial'],
+      ['NVDA', 'NVIDIA Corp dup', 'Technology'],
+      ['', '', ''],
+      ['123', 'bad', 'x'],
+    ]));
+    assert.deepEqual(r.rows, [
+      ['NVDA', 'HALAL', 'NVIDIA Corp dup', 'Technology'],
+      ['GILD', 'HALAL', 'Gilead Sciences, Inc', 'Healthcare'],
+      ['BRK.B', 'HALAL', 'Berkshire', 'Financial'],
+    ]);
+    assert.equal(r.skipped, 1);
+  }],
+  ['parseStocksCsv: with Status column, no ticker column', () => {
+    const r = plain(parseStocksCsv([['Symbol', 'Compliance'], ['TSLA', 'Halal'], ['AHTE', 'Not Halal'], ['X', '?']]));
+    assert.deepEqual(r.rows, [['TSLA', 'HALAL', '', ''], ['AHTE', 'NOT_HALAL', '', '']]);
+    assert.equal(r.skipped, 1);
+    assert.equal(parseStocksCsv([['Company', 'Sector']]), null);
   }],
 ];
 

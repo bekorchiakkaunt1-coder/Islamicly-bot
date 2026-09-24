@@ -35,9 +35,10 @@ function handleMessage_(msg) {
 
 function answerTickers_(msg, parsed, isPrivate) {
   const results = lookupTickers_(parsed.tickers);
-  const allUnknown = results.every((r) => r.status === STATUS.NOT_FOUND);
-  // "#news" in a group chat is most likely not a ticker request.
-  if (!isPrivate && !parsed.strict && allUnknown) return;
+  // "bugun #news bor" in a group is most likely not a ticker request: only answer
+  // loose hashtags when at least one of them is a listed (Joiz) stock.
+  const noneListed = results.every((r) => r.status !== STATUS.HALAL);
+  if (!isPrivate && !parsed.strict && noneListed) return;
   sendMessage_(msg.chat.id, formatResults_(results, parsed.truncated), { replyTo: msg.message_id });
 }
 

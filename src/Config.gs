@@ -6,6 +6,9 @@
  *   WEBAPP_URL      Web App /exec URL                         (optional, auto-detected)
  *   WEBHOOK_SECRET  random string checked on every update      (setup() generates it)
  *   BOT_USERNAME    bot username without @                     (setup() fills it)
+ *   STOCKS_FILE_ID  Drive id of the weekly halal-list CSV        (/reload and /update import it)
+ *
+ * The CSV is a halal list (Ticker, Company, Sector): listed = Joiz, not listed = Nojoiz.
  */
 
 const SHEETS = Object.freeze({ STOCKS: 'Stocks', USERS: 'Users' });
@@ -21,8 +24,8 @@ const LIMITS = Object.freeze({
 const ISLAMICLY_URL = 'https://islamicly.com';
 
 const STATUS_LABEL = Object.freeze({
-  HALAL: '✅ Halal',
-  NOT_HALAL: '❌ Not Halal',
+  HALAL: '✅ Joiz',
+  NOT_HALAL: '❌ Nojoiz',
   DOUBTFUL: '⚠️ Shubhali',
   NOT_FOUND: '❓ Bazada topilmadi',
 });
@@ -51,10 +54,10 @@ const TEXT = Object.freeze({
     'Guruhda ham xuddi shunday yozing. 🔎 Mini App orqali qidirish ham mumkin.',
   MINI_APP_BUTTON: '🔎 Mini App',
   UPDATE_NOTICE: (meta) =>
-    'Update complete! ✅\n' +
-    'The database was successfully updated 🔄\n\n' +
+    'Yangilash yakunlandi! ✅\n' +
+    'Ma’lumotlar bazasi muvaffaqiyatli yangilandi 🔄\n\n' +
     `⏰ ${formatDate_(meta.updatedAt)}\n\n` +
-    `Currently, the total number of Halal stocks found is <b>${meta.halal}</b>.`,
+    `Hozirda joiz aksiyalar soni: <b>${meta.halal}</b> ta.`,
 });
 
 let PROPS_MEMO_ = null;

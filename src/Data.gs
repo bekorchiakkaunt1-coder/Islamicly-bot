@@ -1,5 +1,6 @@
 /**
- * Stock database: Google Sheet "Stocks" (Ticker | Status | Company | UpdatedAt).
+ * Stock database: Google Sheet "Stocks" (Ticker | Status | Company | Sector | UpdatedAt).
+ * The source CSV is a halal list, so a ticker missing from a loaded index is Nojoiz.
  *
  * Hot path never touches the sheet: the whole index is packed into a compact
  * string ("TSLA=H,AAPL=N,...") and stored in CacheService in ~90 KB chunks.
@@ -119,8 +120,10 @@ function saveIndexToCache_(index) {
 }
 
 function lookupTickers_(tickers) {
-  const map = getIndex_().map;
-  return tickers.map((t) => ({ ticker: t, status: map[t] || STATUS.NOT_FOUND }));
+  const index = getIndex_();
+  // An empty index means the database was never loaded: don't call everything Nojoiz.
+  const missing = index.meta.total ? STATUS.NOT_HALAL : STATUS.NOT_FOUND;
+  return tickers.map((t) => ({ ticker: t, status: index.map[t] || missing }));
 }
 
 function indexMeta_() {
@@ -128,15 +131,37 @@ function indexMeta_() {
   return raw ? JSON.parse(raw) : getIndex_().meta;
 }
 
-/** Replaces the Stocks sheet with rows [[ticker, STATUS], ...] and rebuilds the cache. */
+/** Replaces the Stocks sheet with rows [[ticker, STATUS, company, sector], ...] and rebuilds the cache. */
 function replaceStocks_(rows) {
   const sh = getSheet_(SHEETS.STOCKS);
   const now = new Date();
-  const values = rows.map((r) => [r[0], STATUS_SHEET_TEXT[r[1]], r[2] || '', now]);
-  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 4).clearContent();
-  if (values.length) sh.getRange(2, 1, values.length, 4).setValues(values);
+  const values = rows.map((r) => [r[0], STATUS_SHEET_TEXT[r[1]], r[2] || '', r[3] || '', now]);
+  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 5).clearContent();
+  if (values.length) sh.getRange(2, 1, values.length, 5).setValues(values);
   SpreadsheetApp.flush();
   return rebuildCache();
+}
+
+/** CSV text -> Stocks sheet + cache. Throws with a readable (Uzbek) message on bad input. */
+function importStocksCsv_(csvText) {
+  const text = String(csvText || '').replace(/^\uFEFF/, '');
+  const firstLine = text.split(/\r?\n/, 1)[0];
+  const delimiter = firstLine.indexOf(';') > -1 && firstLine.indexOf(',') === -1 ? ';' : ',';
+  const parsed = parseStocksCsv(Utilities.parseCsv(text, delimiter));
+  if (!parsed) throw new Error('CSV’da Ticker ustuni topilmadi (birinchi qatorda sarlavha bo‘lishi kerak).');
+  if (!parsed.rows.length) throw new Error('CSV’da birorta ham to‘g‘ri qator yo‘q.');
+  return { meta: replaceStocks_(parsed.rows), skipped: parsed.skipped };
+}
+
+/** Imports the CSV whose Drive id is in STOCKS_FILE_ID. Run from the editor or via /reload, /update. */
+function importFromDrive() {
+  const id = cfg_('STOCKS_FILE_ID');
+  if (!id) throw new Error('STOCKS_FILE_ID Script Properties’da yo‘q');
+  const file = DriveApp.getFileById(id.trim());
+  const result = importStocksCsv_(file.getBlob().getDataAsString('UTF-8'));
+  result.fileName = file.getName();
+  console.log(`${result.fileName}: ${result.meta.total} ta joiz, ${result.skipped} ta qator o‘tkazildi`);
+  return result;
 }
 
 /* ---------- Functions called from the Mini App via google.script.run ---------- */

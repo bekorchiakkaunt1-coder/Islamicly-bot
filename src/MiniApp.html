@@ -97,7 +97,7 @@
   </main>
 
   <script>
-    const LABEL = { HALAL: '✅ Halal', NOT_HALAL: '❌ Not Halal', DOUBTFUL: '⚠️ Shubhali', NOT_FOUND: '❓ Topilmadi' };
+    const LABEL = { HALAL: '✅ Joiz', NOT_HALAL: '❌ Nojoiz', DOUBTFUL: '⚠️ Shubhali', NOT_FOUND: '❓ Topilmadi' };
     const $ = (id) => document.getElementById(id);
     const tg = window.Telegram && window.Telegram.WebApp;
     if (tg) { try { tg.ready(); tg.expand(); } catch (e) {} }
@@ -191,7 +191,7 @@
 
     google.script.run.withSuccessHandler((m) => {
       $('meta').textContent = m.total
-        ? `Bazada ${m.total} ta aksiya · ${m.halal} ta halal · yangilangan ${m.updatedAt}`
+        ? `${m.halal} ta joiz aksiya · yangilangan ${m.updatedAt}`
         : 'Baza hali to‘ldirilmagan';
     }).getMeta();
 

@@ -79,6 +79,44 @@ function parseTickers(text, maxCount) {
   };
 }
 
+/**
+ * Parsed CSV rows (first row = header) -> { rows: [[ticker, STATUS, company, sector]], skipped }.
+ * Required column: Ticker/Symbol. Optional: Status/Compliance, Company/Name, Sector.
+ * Without a Status column the file is a halal list: every row is HALAL.
+ * Returns null when no ticker column is found.
+ */
+function parseStocksCsv(table) {
+  if (!table || table.length < 1) return null;
+  const header = table[0].map((h) => String(h).trim().toLowerCase());
+  const find = (re) => header.findIndex((h) => re.test(h));
+  const ti = find(/ticker|symbol|tiker/);
+  const si = find(/status|compliance|shariah|halal/);
+  const ci = find(/company|name|kompaniya/);
+  const sci = find(/sector|sektor|industry/);
+  if (ti < 0) return null;
+
+  const pos = {};
+  const rows = [];
+  let skipped = 0;
+  for (let i = 1; i < table.length; i++) {
+    const r = table[i];
+    if (!r || r.every((c) => String(c).trim() === '')) continue;
+    const t = normalizeTicker(r[ti]);
+    const s = si < 0 ? STATUS.HALAL : normalizeStatus(r[si]);
+    if (!t || !s) {
+      skipped++;
+      continue;
+    }
+    const row = [t, s, ci >= 0 ? String(r[ci]).trim() : '', sci >= 0 ? String(r[sci]).trim() : ''];
+    if (pos[t] !== undefined) rows[pos[t]] = row;
+    else {
+      pos[t] = rows.length;
+      rows.push(row);
+    }
+  }
+  return { rows: rows, skipped: skipped };
+}
+
 /** Maps free-form sheet/CSV values ("Compliant", "Not Halal", "❌", "Doubtful") to STATUS. */
 function normalizeStatus(raw) {
   const s = String(raw === null || raw === undefined ? '' : raw).trim().toLowerCase();

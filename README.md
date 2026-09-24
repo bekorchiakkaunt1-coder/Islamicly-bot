@@ -5,21 +5,23 @@ Telegram bot: foydalanuvchi `#TSLA#` yuboradi, bot shu xabarga javob qaytaradi:
 ```
 📌 Agar aksiya halolligiga shubhangiz bo‘lsa, islamicly.com web sayti bilan solishtirib ko‘rishingiz mumkin.
 
-$tsla ✅ Halal
+$tsla ✅ Joiz
 ```
+
+Baza — halol aksiyalar ro‘yxati (CSV): ro‘yxatda bor → **✅ Joiz**, yo‘q → **❌ Nojoiz**.
 
 - Shaxsiy chatda **va guruhlarda** ishlaydi
 - Bir nechta ticker: `#TSLA, AAPL, TM#` (20 tagacha), `$TSLA`, `/check TSLA AAPL`
 - **Mini App**: qidiruv, avto-taklif, oxirgi qidiruvlar
 - Server kerak emas: hammasi **Google Apps Script** + **Google Sheet** da
-- Admin: CSV orqali bazani yangilash, `/update` bilan hammaga xabar, `/stats`, `/broadcast`
+- Admin: Drive’dagi CSV’dan bazani yangilash, `/update` bilan hammaga xabar, `/stats`, `/broadcast`
 
 ## Qanday ishlaydi
 
 ```
 Telegram ─webhook─> Apps Script doPost ─> parseTickers ─> CacheService (indeks) ─> sendMessage
 Mini App ─────────> Apps Script doGet  ─> MiniApp.html ─ google.script.run.checkText()
-Google Sheet: Stocks (Ticker | Status | Company | UpdatedAt), Users (ChatId | Type | ... | Status)
+Google Sheet: Stocks (Ticker | Status | Company | Sector | UpdatedAt), Users (ChatId | Type | ... | Status)
 ```
 
 Tezlik uchun butun baza siqilgan holda **CacheService**'da saqlanadi (`TSLA=H,AAPL=N,…`),
@@ -66,6 +68,7 @@ Project Settings → Script Properties:
 | `BOT_TOKEN` | BotFather bergan token |
 | `ADMIN_IDS` | Admin ID’lari, vergul bilan: `123456789,987654321` |
 | `SHEET_ID` | (ixtiyoriy) mavjud jadval ID’si. Bo‘sh bo‘lsa `setup()` yangisini yaratadi |
+| `STOCKS_FILE_ID` | Drive’dagi CSV fayl ID’si (havoladagi `/d/` va `/view` orasidagi qism) |
 
 ### 4. Ishga tushirish
 1. Editorda `setup` funksiyasini tanlab **Run** bosing (ruxsatlarni bering). Logda jadval havolasi chiqadi.
@@ -74,22 +77,28 @@ Project Settings → Script Properties:
 3. `setWebhook` → Run. Logda `"ok":true` va `getWebhookInfo` chiqadi.
 4. `setBotUi` → Run (buyruqlar ro‘yxati va “Tekshirish” Mini App tugmasi).
 5. `installTriggers` → Run (kesh har 4 soatda yangilanadi).
+6. `STOCKS_FILE_ID` ni yozib, `importFromDrive` → Run. Logda `… ta joiz` chiqadi.
 
 > Kodni o‘zgartirgandan keyin: **Deploy → Manage deployments → Edit → Version: New version**.
 > Shunda URL o‘zgarmaydi va webhookni qayta o‘rnatish shart emas.
 
-### 5. Bazani to‘ldirish
-**1-usul:** jadvalning `Stocks` varag‘iga ma’lumot qo‘ying (File → Import → CSV), keyin botga `/reload`.
+### 5. Bazani to‘ldirish (har hafta)
+CSV formati — halol aksiyalar ro‘yxati, birinchi qatorda sarlavha:
+```
+Ticker,Company,Sector
+NVDA,NVIDIA Corp,Technology
+```
+Ro‘yxatdagi hamma aksiya **Joiz**, ro‘yxatda yo‘q aksiya **Nojoiz** deb javob beriladi.
+(Agar CSV’da `Status` ustuni bo‘lsa, u ham tushuniladi: `Halal`/`Not Halal`/`Doubtful`.)
 
-**2-usul:** botga shaxsiy chatda `.csv` fayl yuboring (faqat admin). Birinchi qatorda sarlavhalar:
-`Ticker` (yoki `Symbol`) va `Status` (yoki `Compliance`), ixtiyoriy `Company`.
-Namuna: [`examples/stocks.csv`](examples/stocks.csv).
+**Asosiy usul — Drive:**
+1. Yangi CSV’ni Google Drive’ga yuklang (masalan `stocks_cleaned_22.09.csv`).
+2. Havoladan ID’ni oling: `https://drive.google.com/file/d/`**`1MKKfu…EIaZ`**`/view` → Script Properties → `STOCKS_FILE_ID`.
+3. Botga `/update` yuboring — bot faylni o‘qiydi, keshni yangilaydi va hammaga
+   "Yangilash yakunlandi … joiz aksiyalar soni: N ta" xabarini yuboradi.
+   Xabarsiz yangilash: `/reload`. Birinchi marta editordan `importFromDrive` ni ham ishga tushirsa bo‘ladi.
 
-Status qiymatlari moslashuvchan: `Halal`, `Compliant`, `✅` → Halal; `Not Halal`, `Non-compliant`,
-`Haram` → Not Halal; `Doubtful`, `Questionable` → Shubhali.
-
-Keyin `/update` — kesh yangilanadi va barcha foydalanuvchilarga
-"Update complete! … total number of Halal stocks found is N" xabari yuboriladi.
+**Qo‘shimcha usul:** `.csv` faylni botga shaxsiy chatda yuborish (faqat admin).
 
 ### 6. Guruhga qo‘shish
 Botni guruhga qo‘shing. Bot faqat ticker formatidagi xabarlarga javob beradi, oddiy suhbatga aralashmaydi.
@@ -103,17 +112,17 @@ Botni guruhga qo‘shing. Bot faqat ticker formatidagi xabarlarga javob beradi, 
 | `/start`, `/help` | hamma | Yo‘riqnoma + Mini App tugmasi |
 | `/id` | hamma | User ID va Chat ID |
 | `/stats` | admin | Baza va foydalanuvchilar statistikasi |
-| `/reload` | admin | Keshni Sheet’dan qayta qurish |
-| `/update` | admin | `/reload` + hammaga “Update complete” xabari |
+| `/reload` | admin | `STOCKS_FILE_ID` dagi CSV’ni yuklash (bo‘lmasa Sheet’dan) |
+| `/update` | admin | `/reload` + hammaga “Yangilash yakunlandi” xabari |
 | `/broadcast matn` | admin | Hammaga xabar (HTML mumkin). Avval sizga namuna keladi |
 | `/cancel` | admin | Yuborishni to‘xtatish |
-| `.csv` fayl | admin | Bazani to‘liq almashtirish |
+| `.csv` fayl | admin | Bazani to‘liq almashtirish (Drive’siz) |
 
 ## Test
 ```bash
 node tests/parser.test.js
 ```
-Apps Script editorda: `testLookup` — keshni quradi va bir nechta tickerni tekshiradi.
+Apps Script editorda: `testLookup` — bir nechta tickerni tekshiradi.
 
 ## Eslatmalar
 - Apps Script webhookka 302 qaytaradi; Telegram ba’zan update’ni qayta yuboradi. `update_id` 10 daqiqa

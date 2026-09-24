@@ -5,6 +5,7 @@
  *   3. setWebhook()      — points Telegram to the Web App
  *   4. setBotUi()        — command list + Mini App menu button
  *   5. installTriggers() — refreshes the cache every 4 hours
+ *   6. importFromDrive() — loads the CSV from STOCKS_FILE_ID (later: /update in the bot)
  * All of them are safe to run again.
  */
 
@@ -17,7 +18,7 @@ function setup() {
   if (!cfg_('WEBHOOK_SECRET')) setCfg_('WEBHOOK_SECRET', Utilities.getUuid().replace(/-/g, ''));
 
   const ss = openDb_();
-  ensureSheet_(ss, SHEETS.STOCKS, ['Ticker', 'Status', 'Company', 'UpdatedAt']);
+  ensureSheet_(ss, SHEETS.STOCKS, ['Ticker', 'Status', 'Company', 'Sector', 'UpdatedAt']);
   ensureSheet_(ss, SHEETS.USERS, ['ChatId', 'Type', 'Username', 'Name', 'FirstSeen', 'LastSeen', 'Status']);
   const sheet1 = ss.getSheetByName('Sheet1') || ss.getSheetByName('Лист1');
   if (sheet1 && ss.getSheets().length > 2 && sheet1.getLastRow() === 0) ss.deleteSheet(sheet1);
@@ -96,8 +97,8 @@ function installTriggers() {
   console.log('Trigger o‘rnatildi: rebuildCache har 4 soatda');
 }
 
-/** Quick self-test from the editor: rebuilds cache and looks up a few tickers. */
+/** Quick self-test from the editor: looks up a few tickers from the current cache. */
 function testLookup() {
-  console.log(JSON.stringify(rebuildCache()));
-  console.log(JSON.stringify(checkText('TSLA AAPL DERM')));
+  console.log(JSON.stringify(getMeta()));
+  console.log(JSON.stringify(checkText('NVDA AAPL TSLA AHTE')));
 }
