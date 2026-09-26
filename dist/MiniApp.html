@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #f4f6f3; --card: #ffffff; --text: #16211b; --muted: #6b7a70; --line: #e3e8e4;
+      --brand: #2e6b4f; --brand-text: #ffffff;
+      --ok: #1f8a4c; --ok-bg: #e5f5ec; --bad: #c0392b; --bad-bg: #fbe9e7;
+      --warn: #b7791f; --warn-bg: #fdf3e1; --unk: #6b7a70; --unk-bg: #eef1ef;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111714; --card: #1b231e; --text: #e8efe9; --muted: #93a398; --line: #2a352e;
+        --brand: #3f8f69; --ok-bg: #173826; --bad-bg: #3b1d1a; --warn-bg: #3a2d14; --unk-bg: #242d27;
+        --ok: #5fd08d; --bad: #f08a7e; --warn: #e8b35a; --unk: #a5b3a9;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    header { background: var(--brand); color: var(--brand-text); padding: 18px 16px 22px; }
+    header h1 { margin: 0; font-size: 20px; letter-spacing: .2px; }
+    header p { margin: 4px 0 0; font-size: 13px; opacity: .85; }
+    main { padding: 0 16px 32px; max-width: 560px; margin: -12px auto 0; }
+    .card { background: var(--card); border-radius: 16px; padding: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+    form { display: flex; gap: 8px; }
+    input {
+      flex: 1; min-width: 0; font-size: 17px; padding: 12px 14px; border-radius: 12px;
+      border: 1px solid var(--line); background: var(--bg); color: var(--text); text-transform: uppercase;
+    }
+    input::placeholder { text-transform: none; color: var(--muted); }
+    input:focus { outline: 2px solid var(--brand); border-color: transparent; }
+    button.go {
+      border: 0; border-radius: 12px; padding: 0 16px; font-size: 16px; font-weight: 600;
+      background: var(--brand); color: var(--brand-text); cursor: pointer;
+    }
+    button.go:disabled { opacity: .6; }
+    .hint { font-size: 13px; color: var(--muted); margin: 8px 2px 0; }
+    .suggest { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .chip {
+      border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 999px;
+      padding: 5px 11px; font-size: 14px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 22px 4px 8px; }
+    .results { display: grid; gap: 8px; }
+    .row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      background: var(--card); border-radius: 14px; padding: 13px 14px; border-left: 4px solid var(--c);
+    }
+    .row .t { font-weight: 700; font-size: 17px; font-variant-numeric: tabular-nums; }
+    .row .co { display: block; font-weight: 400; font-size: 13px; color: var(--muted); margin-top: 2px; }
+    .row .vars { display: block; font-size: 13px; margin-top: 4px; }
+    .badge { background: var(--cb); color: var(--c); border-radius: 999px; padding: 4px 10px; font-size: 14px; font-weight: 600; white-space: nowrap; }
+    .HALAL { --c: var(--ok); --cb: var(--ok-bg); }
+    .NOT_HALAL { --c: var(--bad); --cb: var(--bad-bg); }
+    .DOUBTFUL { --c: var(--warn); --cb: var(--warn-bg); }
+    .NOT_FOUND { --c: var(--unk); --cb: var(--unk-bg); }
+    .CONFLICT { --c: var(--warn); --cb: var(--warn-bg); }
+    .dot.HALAL, .dot.NOT_HALAL, .dot.DOUBTFUL, .dot.NOT_FOUND, .dot.CONFLICT { background: var(--c); }
+    .note { font-size: 13px; color: var(--muted); padding: 12px 4px 0; }
+    .note a { color: var(--brand); }
+    .empty { color: var(--muted); font-size: 14px; padding: 8px 4px; }
+    .error { color: var(--bad); font-size: 14px; padding: 8px 4px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🕌 Halal Stock Screener</h1>
+    <p id="meta">Ma’lumotlar yuklanmoqda…</p>
+  </header>
+
+  <main>
+    <div class="card">
+      <form id="form" autocomplete="off">
+        <input id="q" placeholder="TTD, AAPL, MSFT" autocapitalize="characters" spellcheck="false" enterkeyhint="search">
+        <button class="go" id="go" type="submit">Tekshirish</button>
+      </form>
+      <p class="hint">Bir nechta tickerni vergul yoki bo‘sh joy bilan yozing (10 tagacha).</p>
+      <div class="suggest" id="suggest"></div>
+    </div>
+
+    <h2 id="resTitle" hidden>Natija</h2>
+    <div class="results" id="results"></div>
+
+    <h2 id="recentTitle" hidden>Oxirgi qidiruvlar</h2>
+    <div class="suggest" id="recent"></div>
+
+    <p class="note">
+      📌 Agar aksiya halolligiga shubhangiz bo‘lsa,
+      <a href="https://islamicly.com" target="_blank" rel="noopener">islamicly.com</a>
+      web sayti bilan solishtirib ko‘rishingiz mumkin.
+    </p>
+  </main>
+
+  <script>
+    const LABEL = { HALAL: '✅ JOIZ', NOT_HALAL: '❌ NOJOIZ', DOUBTFUL: '⚠️ SHUBHALI', NOT_FOUND: '⚠️ MA’LUMOT TOPILMADI', CONFLICT: '⚠️ 2 XIL KOMPANIYA' };
+    const $ = (id) => document.getElementById(id);
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg) { try { tg.ready(); tg.expand(); } catch (e) {} }
+
+    const store = {
+      get() { try { return JSON.parse(localStorage.getItem('recent') || '[]'); } catch (e) { return []; } },
+      set(v) { try { localStorage.setItem('recent', JSON.stringify(v)); } catch (e) {} },
+    };
+
+    function el(tag, cls, text) {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text !== undefined) n.textContent = text;
+      return n;
+    }
+
+    function chip(r, onClick) {
+      const c = el('button', 'chip');
+      c.type = 'button';
+      if (r.status) c.appendChild(el('span', 'dot ' + r.status));
+      c.appendChild(document.createTextNode(r.ticker));
+      c.onclick = onClick;
+      return c;
+    }
+
+    function renderResults(data) {
+      const box = $('results');
+      box.replaceChildren();
+      $('resTitle').hidden = false;
+      if (data.error === 'too_many') {
+        box.appendChild(el('div', 'error', '⚠️ Bir so‘rovda ko‘pi bilan 10 ta ticker yozing.'));
+        return;
+      }
+      if (!data.results.length) {
+        box.appendChild(el('div', 'error', '❌ Ticker aniqlanmadi. Misol: TTD yoki TTD, AAPL, MSFT'));
+        return;
+      }
+      data.results.forEach((r) => {
+        const row = el('div', 'row ' + r.status);
+        const info = el('span', 't', r.ticker);
+        if (r.status === 'CONFLICT') {
+          r.variants.forEach((v) => info.appendChild(el('span', 'vars', LABEL[v.status] + ' — ' + v.company)));
+        } else if (r.company) {
+          info.appendChild(el('span', 'co', r.company));
+        }
+        row.appendChild(info);
+        row.appendChild(el('span', 'badge', LABEL[r.status]));
+        box.appendChild(row);
+      });
+      if (data.results.some((r) => r.status === 'NOT_FOUND')) {
+        box.appendChild(el('div', 'empty',
+          'MA’LUMOT TOPILMADI — ticker joriy ro‘yxatda yo‘q. Bu nojoizlikni anglatmaydi.'));
+      }
+      const recent = data.results.map((r) => ({ ticker: r.ticker, status: r.status }))
+        .concat(store.get().filter((x) => !data.results.some((r) => r.ticker === x.ticker)))
+        .slice(0, 12);
+      store.set(recent);
+      renderRecent();
+      if (tg && tg.HapticFeedback) { try { tg.HapticFeedback.notificationOccurred('success'); } catch (e) {} }
+    }
+
+    function renderRecent() {
+      const list = store.get();
+      $('recentTitle').hidden = !list.length;
+      $('recent').replaceChildren(...list.map((r) => chip(r, () => check(r.ticker))));
+    }
+
+    function check(text) {
+      const q = (text !== undefined ? text : $('q').value).trim();
+      if (!q) return;
+      $('q').value = q.toUpperCase();
+      $('suggest').replaceChildren();
+      $('go').disabled = true;
+      google.script.run
+        .withSuccessHandler((data) => { $('go').disabled = false; renderResults(data); })
+        .withFailureHandler((err) => {
+          $('go').disabled = false;
+          $('results').replaceChildren(el('div', 'error', 'Xatolik: ' + (err && err.message || err)));
+        })
+        .checkText(q);
+    }
+
+    let timer = null;
+    let lastQuery = '';
+    $('q').addEventListener('input', () => {
+      clearTimeout(timer);
+      const parts = $('q').value.split(/[\s,;#$]+/);
+      const last = (parts[parts.length - 1] || '').toUpperCase();
+      if (!last) { $('suggest').replaceChildren(); return; }
+      timer = setTimeout(() => {
+        lastQuery = last;
+        google.script.run.withSuccessHandler((items) => {
+          if (lastQuery !== last) return;
+          $('suggest').replaceChildren(...items.map((r) => chip(r, () => {
+            parts[parts.length - 1] = r.ticker;
+            $('q').value = parts.join(', ');
+            check();
+          })));
+        }).searchTickers(last);
+      }, 250);
+    });
+
+    $('form').addEventListener('submit', (e) => { e.preventDefault(); check(); });
+
+    google.script.run.withSuccessHandler((m) => {
+      $('meta').textContent = m.total
+        ? `Joiz: ${m.halal} · Nojoiz: ${m.notHalal} · Baza: ${m.date}`
+        : 'Baza hali to‘ldirilmagan';
+    }).getMeta();
+
+    renderRecent();
+  </script>
+</body>
+</html>

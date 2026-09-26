@@ -129,8 +129,10 @@ npm i -g @google/clasp && clasp login
 clasp create --type standalone --title "Ticker joizlik bot" --rootDir src
 clasp push
 ```
-(yoki script.google.com’da `src/` dagi har bir faylni xuddi shu nom bilan yarating;
-`appsscript.json` uchun Project Settings → "Show appsscript.json").
+**Yoki clasp’siz (brauzerda):** `dist/` dagi 3 ta faylni nusxalang — `Code.gs` (hamma kod bitta faylda),
+`MiniApp.html` (Files → + → HTML, nomi `MiniApp`) va `appsscript.json`
+(Project Settings → "Show appsscript.json" ni yoqing). `dist/` ni `node tools/build.js` yaratadi —
+`src/` o‘zgarsa qayta ishga tushiring.
 
 ### 4. Script Properties
 Project Settings → Script Properties:
