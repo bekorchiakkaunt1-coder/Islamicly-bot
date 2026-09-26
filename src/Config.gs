@@ -1,7 +1,8 @@
 /**
  * Settings. Secrets live in Script Properties (Project Settings → Script Properties):
  *   BOT_TOKEN       token from @BotFather                             (required)
- *   CSV_FILE_ID     Drive id of the halal-list CSV (Ticker,Company,Sector)
+ *   CSV_FILE_ID     Drive id of the database file: a copy of the Islamicly stock list
+ *                   page (.txt) or a CSV (Ticker,Company,Sector[,Status])
  *   ADMIN_ID        admin Telegram user id (several: comma separated)
  *   WEBHOOK_SECRET  long random key, checked as ?key= on every update  (setup() generates it)
  *   WEB_APP_URL     Web App /exec URL
@@ -9,8 +10,8 @@
  *   SHEET_ID        database spreadsheet id                           (setup() creates one)
  *   BOT_USERNAME    bot username without @                             (setup() fills it)
  *
- * The CSV lists Joiz tickers only. A ticker missing from it is "MA’LUMOT TOPILMADI",
- * never "NOJOIZ": NOJOIZ is shown only for rows a CSV explicitly marks non-compliant.
+ * Compliant = JOIZ, Non Compliant = NOJOIZ. A ticker missing from the file is
+ * "MA’LUMOT TOPILMADI" — never NOJOIZ.
  */
 
 const SHEETS = Object.freeze({ STOCKS: 'Stocks', USERS: 'Users' });
@@ -21,12 +22,13 @@ const LIMITS = Object.freeze({
   BROADCAST_BUDGET_MS: 4.5 * 60 * 1000, // stay under the 6 min execution limit
 });
 
-/** One result line per status. */
-const STATUS_LINE = Object.freeze({
-  HALAL: (t) => `✅ ${t} — JOIZ`,
-  NOT_HALAL: (t) => `❌ ${t} — NOJOIZ`,
-  DOUBTFUL: (t) => `⚠️ ${t} — SHUBHALI`,
-  NOT_FOUND: (t) => `⚠️ ${t} — MA’LUMOT TOPILMADI`,
+const STATUS_ICON = Object.freeze({ HALAL: '✅', NOT_HALAL: '❌', DOUBTFUL: '⚠️', NOT_FOUND: '⚠️', CONFLICT: '⚠️' });
+const STATUS_WORD = Object.freeze({
+  HALAL: 'JOIZ',
+  NOT_HALAL: 'NOJOIZ',
+  DOUBTFUL: 'SHUBHALI',
+  NOT_FOUND: 'MA’LUMOT TOPILMADI',
+  CONFLICT: '2 XIL KOMPANIYA',
 });
 
 /** How statuses are written back to the Stocks sheet. */
@@ -41,15 +43,16 @@ const EXAMPLES = 'TTD\n$TTD\n#TTD#\n/check TTD';
 const TEXT = Object.freeze({
   START:
     'Assalomu alaykum! 👋\n\n' +
-    'Aksiya tickerini yuboring. Bot uni joiz aksiyalar ro‘yxatidan tekshiradi.\n\n' +
+    'Aksiya tickerini yuboring. Bot uni Islamicly ro‘yxatidan tekshirib, joiz yoki nojoizligini aytadi.\n\n' +
     'Misollar:\n' + EXAMPLES + '\n\n' +
     'Bir nechta ticker:\nTTD, AAPL, MSFT',
   NOT_FOUND_NOTE:
-    'Bu ticker joriy joiz aksiyalar ro‘yxatida mavjud emas.\n' +
+    'Bu ticker joriy ro‘yxatda mavjud emas.\n' +
     'Bu natija tickerning nojoizligini anglatmaydi.',
   NOT_FOUND_NOTE_MANY:
-    '⚠️ MA’LUMOT TOPILMADI — ticker joriy joiz aksiyalar ro‘yxatida mavjud emas. ' +
+    '⚠️ MA’LUMOT TOPILMADI — ticker joriy ro‘yxatda mavjud emas. ' +
     'Bu natija tickerning nojoizligini anglatmaydi.',
+  CONFLICT_NOTE: 'Bu ticker ro‘yxatda ikki xil kompaniyaga tegishli. Kompaniya nomiga qarab tekshiring.',
   RESULT_HEADER: '📋 TEKSHIRUV NATIJASI',
   NO_TICKER: '❌ Ticker aniqlanmadi\n\nMisollar:\n' + EXAMPLES,
   // A function: INPUT lives in Parser.gs, which may load after this file.
@@ -58,7 +61,7 @@ const TEXT = Object.freeze({
   MINI_APP_BUTTON: '🔎 Mini App',
   DB_UPDATED: (meta) =>
     '✅ Baza yangilandi\n' +
-    `📊 Joiz tickerlar: ${meta.halal}\n` +
+    `📊 Joiz tickerlar: ${meta.halal} · Nojoiz: ${meta.notHalal}\n` +
     `📅 Baza: ${databaseDate_(meta)}`,
 });
 

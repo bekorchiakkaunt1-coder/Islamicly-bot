@@ -1,13 +1,15 @@
 # Islamicly-bot — Ticker joizlik boti (Telegram + Google Apps Script)
 
-Foydalanuvchi aksiya tickerini yuboradi, bot uni **joiz aksiyalar ro‘yxatidan** tekshiradi:
+Foydalanuvchi aksiya tickerini yuboradi, bot uni **Islamicly ro‘yxatidan** tekshiradi:
 
 ```
 ✅ TTD — JOIZ
+Trade Desk Inc
 ```
 
-Ro‘yxat — Islamicly ma’lumotlaridan olingan Compliant kompaniyalar (CSV, Google Drive’da).
-Ro‘yxatda yo‘q ticker **nojoiz degani emas**, bot uni "MA’LUMOT TOPILMADI" deydi.
+Baza — Islamicly aksiyalar sahifasining to‘liq nusxasi (`.txt`, Google Drive’da): ~8800 ticker,
+Compliant → **JOIZ**, Non Compliant → **NOJOIZ**. Ro‘yxatda umuman yo‘q ticker — "MA’LUMOT TOPILMADI"
+(bu nojoiz degani emas).
 Chart, narx, signal va boshqa trading funksiyalari yo‘q.
 
 ## Input va javoblar
@@ -29,32 +31,39 @@ Chart, narx, signal va boshqa trading funksiyalari yo‘q.
 - Guruhda bot javobni foydalanuvchi xabariga reply qilib yuboradi.
 
 ### Javoblar
-Joiz:
+Joiz / nojoiz:
 ```
-✅ TTD — JOIZ
+✅ TTD — JOIZ          ❌ JPM — NOJOIZ
+Trade Desk Inc         JPMorgan Chase & Co
 ```
 Ro‘yxatda yo‘q:
 ```
 ⚠️ XYZ — MA’LUMOT TOPILMADI
 
-Bu ticker joriy joiz aksiyalar ro‘yxatida mavjud emas.
+Bu ticker joriy ro‘yxatda mavjud emas.
 Bu natija tickerning nojoizligini anglatmaydi.
+```
+Bitta ticker ikki xil kompaniyada (ro‘yxatda 9 ta shunday, masalan DOW):
+```
+⚠️ DOW — 2 XIL KOMPANIYA
+✅ Dow Chemical Co — JOIZ
+❌ Dow Inc — NOJOIZ
+
+Bu ticker ro‘yxatda ikki xil kompaniyaga tegishli. Kompaniya nomiga qarab tekshiring.
 ```
 Bir nechta ticker:
 ```
 📋 TEKSHIRUV NATIJASI
 
-✅ TTD — JOIZ
-✅ AAPL — JOIZ
+✅ TTD — JOIZ · Trade Desk Inc
+❌ JPM — NOJOIZ · JPMorgan Chase & Co
 ⚠️ XYZ — MA’LUMOT TOPILMADI
 
-⚠️ MA’LUMOT TOPILMADI — ticker joriy joiz aksiyalar ro‘yxatida mavjud emas. Bu natija tickerning nojoizligini anglatmaydi.
+⚠️ MA’LUMOT TOPILMADI — ticker joriy ro‘yxatda mavjud emas. Bu natija tickerning nojoizligini anglatmaydi.
 ```
 Ticker aniqlanmasa — `❌ Ticker aniqlanmadi` + misollar; 10 tadan ko‘p — `⚠️ Bir xabarda ko‘pi bilan 10 ta ticker yuboring.`;
 texnik xato — `⚠️ Vaqtinchalik xatolik…` (tafsilot faqat Apps Script Executions logida).
 
-`❌ XYZ — NOJOIZ` faqat CSV’da `Status` ustuni bo‘lib, ticker aniq "Non Compliant" deb belgilangan bo‘lsa chiqadi
-(kelajakdagi alohida nojoiz baza uchun). Hozirgi CSV’da bunday ustun yo‘q.
 
 ## Buyruqlar
 
@@ -63,13 +72,13 @@ texnik xato — `⚠️ Vaqtinchalik xatolik…` (tafsilot faqat Apps Script Exe
 | `/start`, `/help` | hamma | Yo‘riqnoma + Mini App tugmasi |
 | `/check TTD` | hamma | Tekshirish |
 | `/id` | hamma | User ID va Chat ID (ADMIN_ID ni bilish uchun) |
-| `/reload` | admin | `CSV_FILE_ID` dagi CSV’ni qayta o‘qish |
+| `/reload` | admin | `CSV_FILE_ID` dagi faylni qayta o‘qish + oldingi ro‘yxatga nisbatan o‘zgarishlar |
 | `/health` | admin | Bot, CSV fayl va baza holati |
 | `/stats` | admin | Joiz tickerlar, jami so‘rovlar, tekshirilgan tickerlar, foydalanuvchilar |
 | `/update` | admin | `/reload` + hammaga "✅ Baza yangilandi" xabari |
 | `/broadcast matn` | admin | Hammaga xabar (avval sizga namuna keladi) |
 | `/cancel` | admin | Yuborishni to‘xtatish |
-| `.csv` fayl | admin | Drive’siz bazani almashtirish |
+| `.txt` / `.csv` fayl | admin | Drive’siz bazani almashtirish |
 
 Qo‘shimcha: **Mini App** (ticker qidiruv, takliflar, oxirgi qidiruvlar) — xuddi shu qoidalar bilan.
 
@@ -77,7 +86,7 @@ Qo‘shimcha: **Mini App** (ticker qidiruv, takliflar, oxirgi qidiruvlar) — xu
 
 ```
 Telegram ─webhook─> Apps Script doPost (?key=WEBHOOK_SECRET) ─> parseTickers ─> CacheService ─> sendMessage
-/reload ─> Drive CSV (CSV_FILE_ID) ─> Stocks varag‘i ─> CacheService (A, B, C… harflar bo‘yicha)
+/reload ─> Drive fayl (CSV_FILE_ID) ─> Stocks varag‘i ─> CacheService (A, B, C… harflar bo‘yicha)
 Mini App ─> doGet ─> MiniApp.html ─ google.script.run.checkText()
 ```
 
@@ -102,15 +111,17 @@ Kesh yo‘qolsa avtomatik qayta quriladi; trigger uni har 4 soatda yangilaydi.
 1. `/newbot` → token.
 2. `/setprivacy` → botni tanlang → **Disable** (busiz bot guruhdagi `$TTD`, `#TTD#` xabarlarini ko‘rmaydi).
 
-### 2. CSV
-CSV’ni Google Drive’ga yuklang. Format:
-```
-Ticker,Company,Sector
-TTD,Trade Desk Inc,Technology
-AAPL,Apple Inc,Technology
-```
-File ID — havoladagi `/d/` va `/view` orasidagi qism:
-`https://drive.google.com/file/d/`**`1MKKfu…EIaZ`**`/view`
+### 2. Baza fayli
+1. Islamicly’da aksiyalar ro‘yxati sahifasini (**Universe**, filtrsiz) oxirigacha oching.
+2. Butun sahifani nusxalab (`⌘A`, `⌘C`) oddiy `.txt` faylga saqlang, masalan `27.09.2026_all_mixed.txt`.
+   Hech narsani filtrlash shart emas — bot o‘zi o‘qiydi:
+   - `BRK A` → `BRK.A`, 5 harfli tickerlar (GOOGL, NSRGY…) saqlanadi;
+   - `AZNADR`, `CYn` kabi ticker bo‘lmagan yozuvlar tashlanadi (`/reload` javobida soni ko‘rinadi);
+   - sahifadagi `Universe (8839)` soni bilan solishtiriladi — nusxa chala bo‘lsa, import rad etiladi va eski baza qoladi.
+3. Faylni Google Drive’ga yuklang (Google Docs’ga **aylantirmang**).
+   File ID — havoladagi `/d/` va `/view` orasidagi qism.
+
+CSV ham qabul qilinadi: `Ticker,Company,Sector[,Status]` (Status bo‘lmasa — hammasi JOIZ).
 
 ### 3. Apps Script loyihasi
 ```bash
@@ -127,7 +138,7 @@ Project Settings → Script Properties:
 | Kalit | Qiymat |
 |---|---|
 | `BOT_TOKEN` | BotFather bergan token |
-| `CSV_FILE_ID` | Drive’dagi CSV ID’si |
+| `CSV_FILE_ID` | Drive’dagi baza fayli (.txt yoki .csv) ID’si |
 | `ADMIN_ID` | Sizning raqamli Telegram ID’ingiz (bir nechta bo‘lsa vergul bilan) |
 | `DATABASE_DATE` | Baza sanasi, masalan `16.09.2026` |
 | `WEB_APP_URL` | 6-qadamdan keyin yoziladi |
@@ -137,7 +148,7 @@ Project Settings → Script Properties:
 
 ### 5. Sinov (editorda Run)
 1. `setup` — jadval, maxfiy kalit, bot nomi (ruxsatlarni bering).
-2. `importFromDrive` — logda `… ta joiz`.
+2. `importFromDrive` — logda `3470 joiz, 5239 nojoiz, 9 ikki xil, 45 o‘tkazildi` kabi natija.
 3. `testLookup` — `TTD AAPL MSFT XYZ` natijasi logda.
 
 ### 6. Deploy va webhook
@@ -145,14 +156,18 @@ Project Settings → Script Properties:
 2. `…/exec` URL’ni `WEB_APP_URL` ga yozing.
 3. `setupWebhook` → Run, keyin `getWebhookInfo` — xato bo‘lmasligi kerak (kalit logda `***` bo‘lib ko‘rinadi).
 4. `setBotUi` (buyruqlar ro‘yxati + Mini App tugmasi), `installTriggers` (kesh har 4 soatda).
-5. Telegram’da: `/start`, `TTD`, `XYZ`, `TTD, AAPL, MSFT`; guruhda `$TTD` va oddiy xabar (bot jim turishi kerak).
+5. Telegram’da: `/start`, `TTD`, `JPM`, `DOW`, `XYZQ`, `TTD, AAPL, MSFT`; guruhda `$TTD` va oddiy xabar (bot jim turishi kerak).
 
 > `doPost` ni editordan qo‘lda ishga tushirmang — u faqat Telegram uchun.
 > Kodni o‘zgartirgandan keyin: **Deploy → Manage deployments → Edit → Version: New version** (URL o‘zgarmaydi).
 
 ### Har hafta bazani yangilash
-1. Yangi CSV’ni Drive’ga yuklang, ID’sini `CSV_FILE_ID` ga, sanasini `DATABASE_DATE` ga yozing.
-2. Botga `/reload` (jim) yoki `/update` (hammaga xabar).
+1. Islamicly sahifasini yana nusxalab `.txt` qiling.
+2. Drive’dagi eski faylni o‘ng tugma → *Manage versions* → *Upload new version* bilan almashtiring
+   (ID o‘zgarmaydi, `CSV_FILE_ID` ga tegmaysiz). Yoki yangi fayl yuklab, ID’sini `CSV_FILE_ID` ga yozing.
+3. `DATABASE_DATE` ni yangi sanaga o‘zgartiring.
+4. Botga `/reload` — nimalar o‘zgarganini ko‘rasiz (joiz bo‘lgan / joizlikdan chiqqan tickerlar).
+   Hammaga xabar yuborish uchun `/update`.
 
 ## Test
 ```bash

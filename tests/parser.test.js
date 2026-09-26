@@ -6,9 +6,9 @@ const vm = require('node:vm');
 
 const code = fs.readFileSync(path.join(__dirname, '..', 'src', 'Parser.gs'), 'utf8');
 const api = vm.runInNewContext(
-  code + '\n;({ parseTickers, normalizeTicker, normalizeStatus, parseStocksCsv, STATUS })',
+  code + '\n;({ parseTickers, normalizeTicker, normalizeStatus, parseStocksCsv, parseIslamiclyDump, looksLikeIslamiclyDump, diffIndexes, STATUS })',
 );
-const { parseTickers, normalizeTicker, normalizeStatus, parseStocksCsv, STATUS } = api;
+const { parseTickers, normalizeTicker, normalizeStatus, parseStocksCsv, parseIslamiclyDump, looksLikeIslamiclyDump, diffIndexes, STATUS } = api;
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
 const priv = (text) => plain(parseTickers(text, 'private'));
@@ -116,6 +116,36 @@ const cases = [
     assert.deepEqual(r.rows, [['TSLA', 'HALAL', '', ''], ['AHTE', 'NOT_HALAL', '', '']]);
     assert.equal(r.skipped, 1);
     assert.equal(parseStocksCsv([['Company', 'Sector']]), null);
+  }],
+  ['parseIslamiclyDump: real page copy (tests/fixtures/islamicly_sample.txt)', () => {
+    const text = fs.readFileSync(path.join(__dirname, 'fixtures', 'islamicly_sample.txt'), 'utf8');
+    assert.equal(looksLikeIslamiclyDump(text), true);
+    const r = plain(parseIslamiclyDump(text));
+    assert.equal(r.declared, 15);
+    assert.equal(r.found, 15);
+    assert.equal(r.skipped, 2); // CYn, AZNADR
+    const by = {};
+    r.rows.forEach(([t, s, c]) => (by[t] = (by[t] || []).concat([[s, c]])));
+    assert.deepEqual(by.NVDA, [['HALAL', 'NVIDIA Corp']]);
+    assert.deepEqual(by.DUO, [['NOT_HALAL', 'Fangdd Network Group Ltd (ADR)']]); // after a watchlist line
+    assert.deepEqual(by.JPM, [['NOT_HALAL', 'JPMorgan Chase & Co']]);
+    assert.deepEqual(by.GOOGL, [['HALAL', 'Alphabet Inc']]); // 5 letters are kept
+    assert.equal(by['BRK.A'][0][0], 'NOT_HALAL'); // "BRK A"
+    assert.equal(by['EVAC.U'][0][0], 'HALAL'); // "EVAC U"
+    assert.deepEqual(by.DOW.map((v) => v[0]).sort(), ['HALAL', 'NOT_HALAL']); // two companies
+    assert.equal(by.CRBG.length, 1); // listed twice with the same status
+    assert.equal(by.CYN, undefined);
+    assert.equal(by.AZNADR, undefined);
+  }],
+  ['looksLikeIslamiclyDump: CSV is not a dump', () => {
+    assert.equal(looksLikeIslamiclyDump('Ticker,Company,Sector\nTTD,Trade Desk Inc,Technology\n'), false);
+  }],
+  ['diffIndexes', () => {
+    const d = plain(diffIndexes(
+      { A: 'HALAL', B: 'NOT_HALAL', C: 'HALAL', D: 'HALAL' },
+      { A: 'HALAL', B: 'HALAL', C: 'CONFLICT', E: 'NOT_HALAL' },
+    ));
+    assert.deepEqual(d, { nowHalal: ['B'], noLongerHalal: ['C'], added: ['E'], removed: ['D'] });
   }],
 ];
 

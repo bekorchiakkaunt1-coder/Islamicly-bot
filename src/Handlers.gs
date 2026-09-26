@@ -67,17 +67,32 @@ function answerParsed_(msg, parsed) {
 }
 
 /**
- * One ticker:   "✅ TTD — JOIZ"  (or the MA’LUMOT TOPILMADI line + explanation)
- * Several:      "📋 TEKSHIRUV NATIJASI" + one line each (+ one explanation line)
+ * One ticker:
+ *   ✅ TTD — JOIZ            ⚠️ XYZ — MA’LUMOT TOPILMADI      ⚠️ DOW — 2 XIL KOMPANIYA
+ *   Trade Desk Inc           (explanation)                    ✅ Dow Chemical Co — JOIZ ...
+ * Several: "📋 TEKSHIRUV NATIJASI" + "✅ TTD — JOIZ · Trade Desk Inc" per line.
  */
 function formatResults_(results) {
-  const lines = results.map((r) => STATUS_LINE[r.status](escapeHtml_(r.ticker)));
-  const anyNotFound = results.some((r) => r.status === STATUS.NOT_FOUND);
+  const head = (r) => `${STATUS_ICON[r.status]} ${escapeHtml_(r.ticker)} — ${STATUS_WORD[r.status]}`;
+  const variantLines = (r, indent) =>
+    r.variants.map((v) => `${indent}${STATUS_ICON[v.status]} ${escapeHtml_(v.company || '—')} — ${STATUS_WORD[v.status]}`);
+
   if (results.length === 1) {
-    return anyNotFound ? lines[0] + '\n\n' + TEXT.NOT_FOUND_NOTE : lines[0];
+    const r = results[0];
+    if (r.status === STATUS.NOT_FOUND) return head(r) + '\n\n' + TEXT.NOT_FOUND_NOTE;
+    if (r.status === STATUS.CONFLICT) {
+      return [head(r)].concat(variantLines(r, '')).join('\n') + '\n\n' + TEXT.CONFLICT_NOTE;
+    }
+    return r.company ? head(r) + '\n' + escapeHtml_(r.company) : head(r);
   }
+
+  const lines = [];
+  results.forEach((r) => {
+    if (r.status === STATUS.CONFLICT) lines.push.apply(lines, [head(r)].concat(variantLines(r, '    ')));
+    else lines.push(r.company ? `${head(r)} · ${escapeHtml_(r.company)}` : head(r));
+  });
   let html = TEXT.RESULT_HEADER + '\n\n' + lines.join('\n');
-  if (anyNotFound) html += '\n\n' + TEXT.NOT_FOUND_NOTE_MANY;
+  if (results.some((r) => r.status === STATUS.NOT_FOUND)) html += '\n\n' + TEXT.NOT_FOUND_NOTE_MANY;
   return html;
 }
 

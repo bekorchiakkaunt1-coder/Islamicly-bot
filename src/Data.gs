@@ -1,18 +1,19 @@
 /**
  * Stock database: Google Sheet "Stocks" (Ticker | Status | Company | Sector | UpdatedAt),
- * filled from the CSV in Drive (CSV_FILE_ID). The CSV lists Joiz tickers only, so a
- * ticker that is not in it is NOT_FOUND ("MA’LUMOT TOPILMADI"), never NOJOIZ.
+ * filled from a Drive file (CSV_FILE_ID): either a copy of the Islamicly stock list page
+ * (.txt, Compliant + Non Compliant) or a CSV. A ticker missing from it is NOT_FOUND
+ * ("MA’LUMOT TOPILMADI"); a ticker used by two companies with different statuses is CONFLICT.
  *
- * Hot path never touches the sheet: tickers are grouped by first letter and each
- * group is stored in CacheService as a compact string ("TTD=H,TSLA=H,..."), so a
- * lookup reads only the letters it needs. A missing cache is rebuilt from the sheet.
+ * Hot path never touches the sheet: tickers are grouped by first letter and each group
+ * is stored in CacheService as lines "TICKER<TAB>code<TAB>Company", so a lookup reads
+ * only the letters it needs. A missing cache is rebuilt from the sheet.
  */
 
 const STATUS_CODE_ = Object.freeze({ HALAL: 'H', NOT_HALAL: 'N', DOUBTFUL: 'D' });
 const CODE_STATUS_ = Object.freeze({ H: 'HALAL', N: 'NOT_HALAL', D: 'DOUBTFUL' });
 const META_KEY_ = 'idx_meta';
 
-let LETTER_MEMO_ = {}; // per-execution memo: { A: { AAPL: 'HALAL', ... }, ... }
+let LETTER_MEMO_ = {}; // per-execution memo: { A: { AAPL: [{ status, company }], ... }, ... }
 let META_MEMO_ = null;
 
 function openDb_() {
@@ -32,28 +33,45 @@ function rebuildCache() {
   return rebuildIndex_(true).meta;
 }
 
+/* --------------------------------- Index ---------------------------------- */
+
+/** [{ status, company }, ...] -> { status, company, variants } (CONFLICT when statuses differ). */
+function resolveEntry_(variants) {
+  if (!variants || !variants.length) return { status: STATUS.NOT_FOUND, company: '', variants: [] };
+  const statuses = variants.map((v) => v.status).filter((s, i, a) => a.indexOf(s) === i);
+  if (statuses.length > 1) return { status: STATUS.CONFLICT, company: '', variants: variants };
+  return { status: variants[0].status, company: variants[0].company, variants: variants };
+}
+
 function letterKey_(meta, letter) {
   return `idx_${meta.ver}_${letter}`;
 }
 
-function unpack_(chunk) {
+function packLetter_(map) {
+  const lines = [];
+  Object.keys(map).forEach((t) => {
+    map[t].forEach((v) => lines.push(t + '\t' + STATUS_CODE_[v.status] + '\t' + v.company));
+  });
+  return lines.join('\n');
+}
+
+function unpackLetter_(chunk) {
   const map = {};
   if (chunk) {
-    chunk.split(',').forEach((pair) => {
-      const eq = pair.indexOf('=');
-      if (eq > 0) map[pair.slice(0, eq)] = CODE_STATUS_[pair.slice(eq + 1)];
+    chunk.split('\n').forEach((line) => {
+      const p = line.split('\t');
+      if (p.length >= 2) (map[p[0]] = map[p[0]] || []).push({ status: CODE_STATUS_[p[1]], company: p[2] || '' });
     });
   }
   return map;
 }
 
 /**
- * Status maps for the given first letters, merged. Letters without tickers
+ * Variant maps for the given first letters, merged. Letters without tickers
  * give nothing. Rebuilds the cache when the meta or a letter chunk is missing.
  */
 function lettersMap_(letters) {
   const want = letters.filter((l, i) => letters.indexOf(l) === i);
-  const merged = {};
   const need = want.filter((l) => !LETTER_MEMO_[l]);
 
   if (need.length) {
@@ -71,9 +89,10 @@ function lettersMap_(letters) {
       need.forEach((l) => (LETTER_MEMO_[l] = index.letters[l] || {}));
     } else {
       META_MEMO_ = meta;
-      need.forEach((l) => (LETTER_MEMO_[l] = unpack_(got[letterKey_(meta, l)])));
+      need.forEach((l) => (LETTER_MEMO_[l] = unpackLetter_(got[letterKey_(meta, l)])));
     }
   }
+  const merged = {};
   want.forEach((l) => Object.assign(merged, LETTER_MEMO_[l]));
   return merged;
 }
@@ -89,7 +108,7 @@ function rebuildIndex_(force) {
       const got = cache.getAll(meta.letters.map((l) => letterKey_(meta, l)));
       if (meta.letters.every((l) => got[letterKey_(meta, l)])) {
         const letters = {};
-        meta.letters.forEach((l) => (letters[l] = unpack_(got[letterKey_(meta, l)])));
+        meta.letters.forEach((l) => (letters[l] = unpackLetter_(got[letterKey_(meta, l)])));
         return { letters, meta };
       }
     }
@@ -108,25 +127,30 @@ function readIndexFromSheet_() {
   const sh = getSheet_(SHEETS.STOCKS);
   const lastRow = sh.getLastRow();
   const letters = {};
-  const meta = {
-    ver: Date.now().toString(36), letters: [], total: 0, halal: 0, notHalal: 0, doubtful: 0, updatedAt: Date.now(),
-  };
   if (lastRow >= 2) {
-    sh.getRange(2, 1, lastRow - 1, 2).getValues().forEach((row) => {
+    sh.getRange(2, 1, lastRow - 1, 3).getValues().forEach((row) => {
       const ticker = normalizeTicker(row[0]);
       const status = normalizeStatus(row[1]);
       if (!ticker || !status) return;
       const l = ticker.charAt(0);
-      (letters[l] = letters[l] || {})[ticker] = status;
+      const map = (letters[l] = letters[l] || {});
+      const variants = (map[ticker] = map[ticker] || []);
+      if (!variants.some((v) => v.status === status)) {
+        variants.push({ status, company: String(row[2] || '').replace(/[\t\n\r]+/g, ' ').trim() });
+      }
     });
   }
-  meta.letters = Object.keys(letters).sort();
+  const meta = {
+    ver: Date.now().toString(36), letters: Object.keys(letters).sort(),
+    total: 0, halal: 0, notHalal: 0, doubtful: 0, conflict: 0, updatedAt: Date.now(),
+  };
   meta.letters.forEach((l) => {
     Object.keys(letters[l]).forEach((t) => {
       meta.total++;
-      const s = letters[l][t];
+      const s = resolveEntry_(letters[l][t]).status;
       if (s === STATUS.HALAL) meta.halal++;
       else if (s === STATUS.NOT_HALAL) meta.notHalal++;
+      else if (s === STATUS.CONFLICT) meta.conflict++;
       else meta.doubtful++;
     });
   });
@@ -138,10 +162,7 @@ function saveIndexToCache_(index) {
   const oldRaw = cache.get(META_KEY_);
 
   const entries = {};
-  index.meta.letters.forEach((l) => {
-    const map = index.letters[l];
-    entries[letterKey_(index.meta, l)] = Object.keys(map).map((t) => t + '=' + STATUS_CODE_[map[t]]).join(',');
-  });
+  index.meta.letters.forEach((l) => (entries[letterKey_(index.meta, l)] = packLetter_(index.letters[l])));
   if (index.meta.letters.length) cache.putAll(entries, LIMITS.CACHE_TTL);
   // Meta goes last so readers never see a version whose chunks are missing.
   cache.put(META_KEY_, JSON.stringify(index.meta), LIMITS.CACHE_TTL);
@@ -152,9 +173,19 @@ function saveIndexToCache_(index) {
   }
 }
 
+/** { TICKER: resolved STATUS } for the whole index (admin diff only). */
+function statusMap_(index) {
+  const out = {};
+  Object.keys(index.letters).forEach((l) => {
+    Object.keys(index.letters[l]).forEach((t) => (out[t] = resolveEntry_(index.letters[l][t]).status));
+  });
+  return out;
+}
+
+/** [{ ticker, status, company, variants }] in input order. */
 function lookupTickers_(tickers) {
   const map = lettersMap_(tickers.map((t) => t.charAt(0)));
-  return tickers.map((t) => ({ ticker: t, status: map[t] || STATUS.NOT_FOUND }));
+  return tickers.map((t) => Object.assign({ ticker: t }, resolveEntry_(map[t])));
 }
 
 function indexMeta_() {
@@ -162,6 +193,8 @@ function indexMeta_() {
   const raw = PropertiesService.getScriptProperties().getProperty('INDEX_META');
   return raw ? JSON.parse(raw) : rebuildIndex_(false).meta;
 }
+
+/* --------------------------------- Import --------------------------------- */
 
 /** Replaces the Stocks sheet with rows [[ticker, STATUS, company, sector], ...] and rebuilds the cache. */
 function replaceStocks_(rows) {
@@ -174,25 +207,52 @@ function replaceStocks_(rows) {
   return rebuildCache();
 }
 
-/** CSV text -> Stocks sheet + cache. Throws with a readable (Uzbek) message on bad input. */
-function importStocksCsv_(csvText) {
-  const text = String(csvText || '').replace(/^﻿/, '');
-  const firstLine = text.split(/\r?\n/, 1)[0];
-  const delimiter = firstLine.indexOf(';') > -1 && firstLine.indexOf(',') === -1 ? ';' : ',';
-  const parsed = parseStocksCsv(Utilities.parseCsv(text, delimiter));
-  if (!parsed) throw new Error('CSV’da Ticker ustuni topilmadi (birinchi qatorda sarlavha bo‘lishi kerak).');
-  if (!parsed.rows.length) throw new Error('CSV’da birorta ham to‘g‘ri qator yo‘q.');
-  return { meta: replaceStocks_(parsed.rows), skipped: parsed.skipped };
+/**
+ * File text (Islamicly page copy or CSV) -> Stocks sheet + cache.
+ * Returns { meta, skipped, diff }. Throws a readable (Uzbek) message on bad input;
+ * the old database stays untouched in that case.
+ */
+function importDatabaseText_(text) {
+  const clean = String(text || '').replace(/^﻿/, '');
+  let rows;
+  let skipped;
+
+  if (looksLikeIslamiclyDump(clean)) {
+    const dump = parseIslamiclyDump(clean);
+    // A partial copy (page not scrolled to the end) must not replace the database.
+    if (dump.declared && Math.abs(dump.found - dump.declared) > dump.declared * 0.01) {
+      throw new Error(`Fayl to‘liq emas: sahifada ${dump.declared} ta, faylda ${dump.found} ta yozuv.`);
+    }
+    rows = dump.rows;
+    skipped = dump.skipped;
+  } else {
+    const firstLine = clean.split(/\r?\n/, 1)[0];
+    const delimiter = firstLine.indexOf(';') > -1 && firstLine.indexOf(',') === -1 ? ';' : ',';
+    const parsed = parseStocksCsv(Utilities.parseCsv(clean, delimiter));
+    if (!parsed) throw new Error('Fayl formati tanilmadi: Islamicly sahifasi nusxasi yoki Ticker ustunli CSV kerak.');
+    rows = parsed.rows;
+    skipped = parsed.skipped;
+  }
+  if (!rows.length) throw new Error('Faylda birorta ham to‘g‘ri yozuv yo‘q.');
+
+  const before = statusMap_(readIndexFromSheet_());
+  const meta = replaceStocks_(rows);
+  const after = statusMap_(rebuildIndex_(false));
+  return { meta, skipped, diff: Object.keys(before).length ? diffIndexes(before, after) : null };
 }
 
-/** Imports the CSV whose Drive id is in CSV_FILE_ID. Run from the editor or via /reload, /update. */
+/** Imports the Drive file whose id is in CSV_FILE_ID. Run from the editor or via /reload, /update. */
 function importFromDrive() {
   const id = cfg_('CSV_FILE_ID');
   if (!id) throw new Error('CSV_FILE_ID Script Properties’da yo‘q');
   const file = DriveApp.getFileById(id.trim());
-  const result = importStocksCsv_(file.getBlob().getDataAsString('UTF-8'));
+  if (file.getMimeType() === MimeType.GOOGLE_DOCS || file.getMimeType() === MimeType.GOOGLE_SHEETS) {
+    throw new Error('Fayl Google Docs/Sheets’ga aylantirilgan. Oddiy .txt yoki .csv sifatida yuklang.');
+  }
+  const result = importDatabaseText_(file.getBlob().getDataAsString('UTF-8'));
   result.fileName = file.getName();
-  console.log(`${result.fileName}: ${result.meta.halal} ta joiz, ${result.skipped} ta qator o‘tkazildi`);
+  const m = result.meta;
+  console.log(`${result.fileName}: ${m.halal} joiz, ${m.notHalal} nojoiz, ${m.conflict} ikki xil, ${result.skipped} o‘tkazildi`);
   return result;
 }
 
@@ -214,10 +274,10 @@ function searchTickers(prefix) {
     .filter((t) => t.indexOf(p) === 0)
     .sort((a, b) => a.length - b.length || (a < b ? -1 : 1))
     .slice(0, 8)
-    .map((t) => ({ ticker: t, status: map[t] }));
+    .map((t) => ({ ticker: t, status: resolveEntry_(map[t]).status }));
 }
 
 function getMeta() {
   const meta = indexMeta_();
-  return { total: meta.total, halal: meta.halal, date: databaseDate_(meta) };
+  return { total: meta.total, halal: meta.halal, notHalal: meta.notHalal, date: databaseDate_(meta) };
 }

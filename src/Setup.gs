@@ -84,7 +84,7 @@ function setBotUi() {
   });
   tg_('setMyDescription', {
     description:
-      'Aksiya tickerini yuboring — bot uni joiz aksiyalar ro‘yxatidan tekshiradi.\n\n' +
+      'Aksiya tickerini yuboring — bot uni Islamicly ro‘yxatidan tekshirib, joiz yoki nojoizligini aytadi.\n\n' +
       'Misollar: TTD, $TTD, #TTD#, /check TTD',
   });
   const url = webAppUrl_();

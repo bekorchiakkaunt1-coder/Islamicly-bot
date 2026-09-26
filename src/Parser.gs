@@ -9,6 +9,7 @@ const STATUS = Object.freeze({
   NOT_HALAL: 'NOT_HALAL',
   DOUBTFUL: 'DOUBTFUL',
   NOT_FOUND: 'NOT_FOUND',
+  CONFLICT: 'CONFLICT', // one ticker, several companies with different statuses
 });
 
 const INPUT = Object.freeze({ MAX_TICKERS: 10, MAX_TEXT: 300 });
@@ -142,4 +143,69 @@ function normalizeStatus(raw) {
   if (/⚠|doubt|question|shubh|review|pending/.test(s)) return STATUS.DOUBTFUL;
   if (/✅|halal|halol|compliant|\bpass|\byes\b|\bok\b/.test(s)) return STATUS.HALAL;
   return null;
+}
+
+/* ------------------------- Islamicly page dump (.txt) ------------------------- */
+
+/**
+ * True for a copy of the Islamicly stock list page: it has status lines
+ * ("Compliant" / "Non Compliant") followed by "My Holdings".
+ */
+function looksLikeIslamiclyDump(text) {
+  return /\n\s*(Non )?Compliant\s*\n\s*0\s*\n\s*My Holdings/.test(String(text || ''));
+}
+
+const DUMP_STATUS_ = Object.freeze({ 'Compliant': STATUS.HALAL, 'Non Compliant': STATUS.NOT_HALAL });
+
+/**
+ * Parses the page copy. Each stock is:
+ *     Company / TICKER / (blank) / Sector / " Compliant" / 0 / My Holdings / 0 / Holding Value
+ * Returns { rows: [[ticker, STATUS, company, sector]], declared, found, skipped }
+ *   declared  N from "Universe (N)" (null if absent) — used to reject a partial copy
+ *   found     status lines seen; skipped: of those, rows with an unusable ticker
+ * A ticker listed twice with the same status is kept once; with different
+ * statuses (two different companies) both rows are kept.
+ */
+function parseIslamiclyDump(text) {
+  const lines = String(text || '').replace(/^﻿/, '').split(/\r?\n/);
+  const u = String(text).match(/Universe\s*\((\d+)\)/);
+  const out = { rows: [], declared: u ? Number(u[1]) : null, found: 0, skipped: 0 };
+  const seen = {}; // ticker -> { STATUS: true }
+
+  for (let i = 4; i < lines.length; i++) {
+    const status = DUMP_STATUS_[lines[i].trim()];
+    if (!status || lines[i - 2].trim() !== '') continue;
+    out.found++;
+
+    // "BRK A" -> "BRK.A"; lower-case or 6+ letter codes (CYn, AZNADR) are not tickers.
+    const raw = lines[i - 3].trim();
+    const ticker = /^[A-Z]{1,5}([ .][A-Z]{1,2})?$/.test(raw) ? normalizeTicker(raw.replace(' ', '.')) : null;
+    if (!ticker) {
+      out.skipped++;
+      continue;
+    }
+    const known = (seen[ticker] = seen[ticker] || {});
+    if (known[status]) continue;
+    known[status] = true;
+    out.rows.push([ticker, status, lines[i - 4].trim().replace(/\s+/g, ' '), lines[i - 1].trim()]);
+  }
+  return out;
+}
+
+/**
+ * Compares two { TICKER: STATUS } maps for the admin /reload report.
+ * Returns ticker lists: nowHalal (became JOIZ), noLongerHalal, added, removed.
+ */
+function diffIndexes(oldMap, newMap) {
+  const d = { nowHalal: [], noLongerHalal: [], added: [], removed: [] };
+  Object.keys(newMap).forEach((t) => {
+    if (!(t in oldMap)) d.added.push(t);
+    else if (newMap[t] === STATUS.HALAL && oldMap[t] !== STATUS.HALAL) d.nowHalal.push(t);
+    else if (newMap[t] !== STATUS.HALAL && oldMap[t] === STATUS.HALAL) d.noLongerHalal.push(t);
+  });
+  Object.keys(oldMap).forEach((t) => {
+    if (!(t in newMap)) d.removed.push(t);
+  });
+  Object.keys(d).forEach((k) => d[k].sort());
+  return d;
 }

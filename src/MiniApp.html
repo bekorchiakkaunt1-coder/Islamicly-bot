@@ -55,12 +55,15 @@
       background: var(--card); border-radius: 14px; padding: 13px 14px; border-left: 4px solid var(--c);
     }
     .row .t { font-weight: 700; font-size: 17px; font-variant-numeric: tabular-nums; }
+    .row .co { display: block; font-weight: 400; font-size: 13px; color: var(--muted); margin-top: 2px; }
+    .row .vars { display: block; font-size: 13px; margin-top: 4px; }
     .badge { background: var(--cb); color: var(--c); border-radius: 999px; padding: 4px 10px; font-size: 14px; font-weight: 600; white-space: nowrap; }
     .HALAL { --c: var(--ok); --cb: var(--ok-bg); }
     .NOT_HALAL { --c: var(--bad); --cb: var(--bad-bg); }
     .DOUBTFUL { --c: var(--warn); --cb: var(--warn-bg); }
     .NOT_FOUND { --c: var(--unk); --cb: var(--unk-bg); }
-    .dot.HALAL, .dot.NOT_HALAL, .dot.DOUBTFUL, .dot.NOT_FOUND { background: var(--c); }
+    .CONFLICT { --c: var(--warn); --cb: var(--warn-bg); }
+    .dot.HALAL, .dot.NOT_HALAL, .dot.DOUBTFUL, .dot.NOT_FOUND, .dot.CONFLICT { background: var(--c); }
     .note { font-size: 13px; color: var(--muted); padding: 12px 4px 0; }
     .note a { color: var(--brand); }
     .empty { color: var(--muted); font-size: 14px; padding: 8px 4px; }
@@ -97,7 +100,7 @@
   </main>
 
   <script>
-    const LABEL = { HALAL: '✅ JOIZ', NOT_HALAL: '❌ NOJOIZ', DOUBTFUL: '⚠️ SHUBHALI', NOT_FOUND: '⚠️ MA’LUMOT TOPILMADI' };
+    const LABEL = { HALAL: '✅ JOIZ', NOT_HALAL: '❌ NOJOIZ', DOUBTFUL: '⚠️ SHUBHALI', NOT_FOUND: '⚠️ MA’LUMOT TOPILMADI', CONFLICT: '⚠️ 2 XIL KOMPANIYA' };
     const $ = (id) => document.getElementById(id);
     const tg = window.Telegram && window.Telegram.WebApp;
     if (tg) { try { tg.ready(); tg.expand(); } catch (e) {} }
@@ -137,13 +140,19 @@
       }
       data.results.forEach((r) => {
         const row = el('div', 'row ' + r.status);
-        row.appendChild(el('span', 't', r.ticker));
+        const info = el('span', 't', r.ticker);
+        if (r.status === 'CONFLICT') {
+          r.variants.forEach((v) => info.appendChild(el('span', 'vars', LABEL[v.status] + ' — ' + v.company)));
+        } else if (r.company) {
+          info.appendChild(el('span', 'co', r.company));
+        }
+        row.appendChild(info);
         row.appendChild(el('span', 'badge', LABEL[r.status]));
         box.appendChild(row);
       });
       if (data.results.some((r) => r.status === 'NOT_FOUND')) {
         box.appendChild(el('div', 'empty',
-          'MA’LUMOT TOPILMADI — ticker joriy joiz aksiyalar ro‘yxatida yo‘q. Bu nojoizlikni anglatmaydi.'));
+          'MA’LUMOT TOPILMADI — ticker joriy ro‘yxatda yo‘q. Bu nojoizlikni anglatmaydi.'));
       }
       const recent = data.results.map((r) => ({ ticker: r.ticker, status: r.status }))
         .concat(store.get().filter((x) => !data.results.some((r) => r.ticker === x.ticker)))
@@ -198,7 +207,7 @@
 
     google.script.run.withSuccessHandler((m) => {
       $('meta').textContent = m.total
-        ? `Joiz tickerlar: ${m.halal} · Baza: ${m.date}`
+        ? `Joiz: ${m.halal} · Nojoiz: ${m.notHalal} · Baza: ${m.date}`
         : 'Baza hali to‘ldirilmagan';
     }).getMeta();
 
