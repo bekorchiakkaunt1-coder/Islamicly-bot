@@ -23,7 +23,9 @@ function handleUpdate_(update) {
 function addressedToBot_(msg) {
   const text = msg.text || '';
   if (msg.chat.type === 'private') return true;
-  return text.charAt(0) === '/' || parseTickers(text, 'group') !== null;
+  if (text.charAt(0) === '/') return true;
+  const parsed = parseTickers(text, 'group');
+  return parsed !== null && !parsed.soft;
 }
 
 function handleMessage_(msg) {
@@ -62,6 +64,9 @@ function answerParsed_(msg, parsed) {
     return;
   }
   const results = lookupTickers_(parsed.tickers);
+  // Soft group formats ("TTD", "#uamy"): stay silent unless something was found,
+  // so a word that merely looks like a ticker doesn't get a reply.
+  if (parsed.soft && results.every((r) => r.status === STATUS.NOT_FOUND)) return;
   sendMessage_(msg.chat.id, formatResults_(results), { replyTo });
   recordStats_(results.length);
 }

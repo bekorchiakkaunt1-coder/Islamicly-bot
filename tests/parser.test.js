@@ -61,14 +61,29 @@ const cases = [
     assert.deepEqual(grp('@HSSbot #ttd#'), ok('TTD'));
     assert.deepEqual(grp('bugun $ttd oldim'), ok('TTD'));
   }],
+  ['group: plain tickers and a single hashtag are soft (answered only if found)', () => {
+    const soft = (...tickers) => ({ tickers, soft: true });
+    assert.deepEqual(grp('TTD'), soft('TTD'));
+    assert.deepEqual(grp('ttd'), soft('TTD'));
+    assert.deepEqual(grp('Dow'), soft('DOW'));
+    assert.deepEqual(grp('TTD AAPL'), soft('TTD', 'AAPL'));
+    assert.deepEqual(grp('#TTD'), soft('TTD'));
+    assert.deepEqual(grp('Sen Nimaga #uamy aksiyani olmadi'), soft('UAMY'));
+    assert.deepEqual(grp('bugun #news bor'), soft('NEWS')); // dropped by the caller unless NEWS is listed
+    assert.deepEqual(grp('TTD olma'), soft('TTD'));
+  }],
   ['group: normal chatter is ignored', () => {
-    assert.equal(grp('TTD'), null);
-    assert.equal(grp('TTD AAPL'), null);
-    assert.equal(grp('#TTD'), null);
-    assert.equal(grp('bugun #news bor'), null);
     assert.equal(grp('salom hammaga'), null);
+    assert.equal(grp('men bugun uyga boraman'), null);
     assert.equal(grp('narxi $5 edi'), null);
     assert.equal(grp('/start'), null);
+    assert.equal(grp('#reklama'), null);
+    assert.equal(grp('ha'), null);
+    assert.equal(grp('olma'), null);
+    assert.equal(grp('aka rost'), null);
+    assert.equal(grp('ok'), null);
+    assert.equal(grp('A'), null);
+    assert.equal(grp('A B C D E F G H I J K'), null);
   }],
   ['group: explicit format without a valid ticker -> error none', () => {
     assert.deepEqual(grp('#123#'), { error: 'none' });

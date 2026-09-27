@@ -33,8 +33,8 @@ function normalizeTicker(raw) {
  * Reads tickers from a message.
  *
  *   format            private chat   group
- *   TTD / TTD AAPL    yes            ignored
- *   #TTD              yes            ignored
+ *   TTD / TTD AAPL    yes            soft: only if found in the list, common words skipped
+ *   #TTD              yes            soft: only if found in the list
  *   $TTD              yes            yes
  *   #TTD, AAPL#       yes            yes
  *
@@ -46,6 +46,7 @@ function normalizeTicker(raw) {
  *   { error: 'none' }      addressed to the bot but no valid ticker
  *   { error: 'too_many' }  more than INPUT.MAX_TICKERS unique tickers
  *   { tickers: [...] }     unique, upper-case, in message order
+ *   { tickers, soft: true } group only: answer just when a ticker is in the list
  */
 function parseTickers(text, mode) {
   const isGroup = mode === 'group';
@@ -67,7 +68,13 @@ function parseTickers(text, mode) {
     (raw = raw || []).push(m[2]);
   }
 
-  if (!raw && isGroup) return null;
+  if (!raw && isGroup) {
+    // Soft formats in groups: "#UAMY" or a message made only of tickers ("TTD", "ttd aapl").
+    // The caller answers these only when at least one ticker is in the list, and
+    // everyday words that are also tickers (OLMA, AKA, ROST, NOW…) are skipped here.
+    const soft = groupSoftTickers_(src, first);
+    return soft ? { tickers: soft, soft: true } : null;
+  }
 
   if (!raw && first !== -1) {
     // Private chat, single '#': take the word right after it ("#TTD").
@@ -95,6 +102,40 @@ function parseTickers(text, mode) {
   if (!tickers.length) return { error: 'none' };
   if (tickers.length > INPUT.MAX_TICKERS) return { error: 'too_many' };
   return { tickers: tickers };
+}
+
+/**
+ * Short Uzbek/English words people write in chats. In groups a plain "olma" or
+ * "aka" must not be read as a ticker, even though some of them are real tickers
+ * (they can still be checked as $OLMA, #OLMA# or /check OLMA).
+ */
+const GROUP_STOPWORDS_ = Object.freeze(('HA XA YO YOQ OK OKEY OKAY VA BU SHU MEN MN SEN SN BIZ SIZ ULAR NIMA KIM ' +
+  'QANI BOR ZOR AKA UKA OPA BRO LOL YES NO HI HEY SALOM ENDI HOZIR BUGUN KECHA KEYIN LEKIN AMMO YANA HAM ' +
+  'FAQAT HECH ROST MANA QARA OL SOT OLMA BUY SELL HOLD TOP GO GOOD NICE WOW OMG PLS THX TNX HM HMM AHA XOP ' +
+  'MAYLI ISH PUL NARX KURS TA BIR IKKI UCH THE AND FOR YOU ARE IS IT IN ON AT TO OF ALL NOW NEW BIG ONE ' +
+  'TWO CAN GET AI').split(' '));
+
+/**
+ * Group message without $ or #…#: either a single hashtag ("Sen nimaga #uamy olmading")
+ * or a message where every word looks like a ticker ("TTD", "Dow", "ttd aapl").
+ * Single letters and GROUP_STOPWORDS_ are dropped. Returns tickers or null.
+ */
+function groupSoftTickers_(src, hashPos) {
+  let words;
+  if (hashPos !== -1) {
+    const h = src.slice(hashPos + 1).match(/^([A-Za-z][A-Za-z.\-]{0,7})(?![A-Za-z0-9])/);
+    words = h ? [h[1]] : [];
+  } else {
+    words = src.split(/[\s,;]+/).filter(Boolean);
+    if (words.length > INPUT.MAX_TICKERS || !words.every((w) => normalizeTicker(w))) return null;
+  }
+  const out = [];
+  words.forEach((w) => {
+    const t = normalizeTicker(w);
+    if (!t || t.length < 2 || GROUP_STOPWORDS_.indexOf(t) !== -1 || out.indexOf(t) !== -1) return;
+    out.push(t);
+  });
+  return out.length ? out : null;
 }
 
 /**
