@@ -90,7 +90,8 @@ function setBotUi() {
   const url = webAppUrl_();
   if (url) {
     tg_('setChatMenuButton', {
-      menu_button: { type: 'web_app', text: 'Tekshirish', web_app: { url } },
+      // Text of the button left of the message box; override with MENU_BUTTON_TEXT.
+      menu_button: { type: 'web_app', text: cfg_('MENU_BUTTON_TEXT', 'Open'), web_app: { url } },
     });
   }
   console.log('Buyruqlar va Mini App tugmasi o‘rnatildi');

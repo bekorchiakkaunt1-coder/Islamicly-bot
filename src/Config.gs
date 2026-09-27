@@ -9,6 +9,7 @@
  *   DATABASE_DATE   date of the list shown to users, e.g. 16.09.2026
  *   SHEET_ID        database spreadsheet id                           (setup() creates one)
  *   BOT_USERNAME    bot username without @                             (setup() fills it)
+ *   MENU_BUTTON_TEXT  text of the Mini App button in the chat (default: Open)
  *
  * Compliant = JOIZ, Non Compliant = NOJOIZ. A ticker missing from the file is
  * "MA’LUMOT TOPILMADI" — never NOJOIZ.

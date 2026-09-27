@@ -177,6 +177,9 @@ node tests/parser.test.js
 ```
 
 ## Eslatmalar
-- Apps Script webhookka 302 qaytaradi, Telegram update’ni qayta yuborishi mumkin; `update_id` 10 daqiqa eslab qolinadi.
+- `ContentService` javobi 302 redirect bo‘ladi va Telegram uni xato deb, update’ni har ~10 daqiqada qayta yuboradi
+  (foydalanuvchiga bir xil javob qayta-qayta keladi). Shuning uchun `doPost` `HtmlService` bilan 200 qaytaradi;
+  qo‘shimcha himoya — oxirgi 200 ta `update_id` Script Properties’da (`SEEN_UPDATES`) saqlanadi.
+- Chat ichidagi Mini App tugmasi matni: `MENU_BUTTON_TEXT` (standart `Open`), o‘zgartirgandan keyin `setBotUi` ni ishga tushiring.
 - Apps Script header o‘qiy olmaydi, shuning uchun webhook kaliti URL’da (`?key=`) tekshiriladi.
 - Mini App Google iframe ichida ochiladi, shuning uchun Telegram mavzusi o‘rniga tizim (light/dark) mavzusi ishlatiladi.

@@ -28,19 +28,46 @@ function doGet() {
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
+/**
+ * ContentService output is served as a 302 redirect, which Telegram reports as
+ * "Wrong response from the webhook: 302 Found" and keeps retrying the update
+ * (the user got the same reply every ~10 minutes). HtmlService output is
+ * answered with 200 directly.
+ */
 function ok_() {
-  return ContentService.createTextOutput('ok');
+  return HtmlService.createHtmlOutput('ok');
 }
 
 /**
- * Apps Script answers Telegram with a 302 redirect, which Telegram may treat
- * as a failure and resend the same update. Remember ids for 10 minutes.
+ * Safety net against Telegram resending an update: ids seen in the last 6 h are
+ * in the cache, and the last 200 ids are also kept in Script Properties, so a
+ * retry that arrives after the cache entry expired is still ignored.
+ * (Update ids are not compared with < : they can arrive out of order across
+ * parallel webhook connections, and Telegram restarts them after a quiet week.)
  */
 function isDuplicate_(updateId) {
-  if (updateId === undefined) return false;
+  if (updateId === undefined || updateId === null) return false;
   const cache = CacheService.getScriptCache();
   const key = 'upd_' + updateId;
   if (cache.get(key)) return true;
-  cache.put(key, '1', 600);
-  return false;
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) {
+    cache.put(key, '1', LIMITS.CACHE_TTL);
+    return false;
+  }
+  try {
+    const props = PropertiesService.getScriptProperties();
+    let seen = [];
+    try {
+      seen = JSON.parse(props.getProperty('SEEN_UPDATES') || '[]');
+    } catch (err) { /* start over */ }
+    cache.put(key, '1', LIMITS.CACHE_TTL);
+    if (seen.indexOf(updateId) !== -1) return true;
+    seen.push(updateId);
+    props.setProperty('SEEN_UPDATES', JSON.stringify(seen.slice(-200)));
+    return false;
+  } finally {
+    lock.releaseLock();
+  }
 }
