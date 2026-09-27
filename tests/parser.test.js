@@ -54,39 +54,62 @@ const cases = [
     const r = priv('#TTD ' + ' '.repeat(400) + 'AAPL#');
     assert.deepEqual(r, ok('TTD')); // closing '#' is cut, falls back to the hashtag rule
   }],
-  ['group: only $TTD and #TTD# are answered', () => {
+  ['group: ticker-only messages are answered', () => {
     assert.deepEqual(grp('$TTD'), ok('TTD'));
+    assert.deepEqual(grp('$ttd'), ok('TTD'));
     assert.deepEqual(grp('#TTD#'), ok('TTD'));
+    assert.deepEqual(grp('#TTD'), ok('TTD'));
     assert.deepEqual(grp('#ttd, aapl#'), ok('TTD', 'AAPL'));
-    assert.deepEqual(grp('@HSSbot #ttd#'), ok('TTD'));
-    assert.deepEqual(grp('bugun $ttd oldim'), ok('TTD'));
+    assert.deepEqual(grp('$nvda $ttd'), ok('NVDA', 'TTD'));
+    assert.deepEqual(grp('$OLMA'), ok('OLMA')); // marked: everyday word is still checked
   }],
-  ['group: plain tickers and a single hashtag are soft (answered only if found)', () => {
+  ['group: question words make it a request', () => {
+    assert.deepEqual(grp('TTD halolmi?'), ok('TTD'));
+    assert.deepEqual(grp('$nvda joizmi'), ok('NVDA'));
+    assert.deepEqual(grp('joizmi AAPL'), ok('AAPL'));
+    assert.deepEqual(grp('RMIX halolmi'), ok('RMIX'));
+    assert.deepEqual(grp('TTD?'), ok('TTD'));
+    assert.deepEqual(grp('xyzq joiz?'), ok('XYZQ'));
+  }],
+  ['group: plain tickers are soft (answered only if found)', () => {
     const soft = (...tickers) => ({ tickers, soft: true });
-    assert.deepEqual(grp('TTD'), soft('TTD'));
-    assert.deepEqual(grp('ttd'), soft('TTD'));
+    assert.deepEqual(grp('Ttd'), soft('TTD'));
     assert.deepEqual(grp('Dow'), soft('DOW'));
     assert.deepEqual(grp('TTD AAPL'), soft('TTD', 'AAPL'));
-    assert.deepEqual(grp('#TTD'), soft('TTD'));
-    assert.deepEqual(grp('Sen Nimaga #uamy aksiyani olmadi'), soft('UAMY'));
-    assert.deepEqual(grp('bugun #news bor'), soft('NEWS')); // dropped by the caller unless NEWS is listed
-    assert.deepEqual(grp('TTD olma'), soft('TTD'));
+    assert.deepEqual(grp('TTD, AAPL, MSFT'), soft('TTD', 'AAPL', 'MSFT'));
   }],
-  ['group: normal chatter is ignored', () => {
+  ['group: conversation is ignored, even with $ or #', () => {
+    assert.equal(grp('Sen $ttd olasanmi'), null);
+    assert.equal(grp('$nvda kotariladimi'), null);
+    assert.equal(grp('U #rmix# ni olmadi you okalar Nima sabab bunga'), null);
+    assert.equal(grp('Sen Nimaga #uamy aksiyani olmadi'), null);
+    assert.equal(grp('Boshqa hamma jamoalar ertaga $AZI aksiyasini oladimi'), null);
+    assert.equal(grp('Men ttd olaman'), null);
+    assert.equal(grp('Nimaga nvda olmadi'), null);
+    assert.equal(grp('Nvda kotariladimi'), null);
+    assert.equal(grp('men bugun $ttd oldim'), null);
+    assert.equal(grp('TTD olma'), null);
+    assert.equal(grp('ha TTD'), null);
     assert.equal(grp('salom hammaga'), null);
-    assert.equal(grp('men bugun uyga boraman'), null);
     assert.equal(grp('narxi $5 edi'), null);
-    assert.equal(grp('/start'), null);
+    assert.equal(grp('bugun #news bor'), null);
     assert.equal(grp('#reklama'), null);
-    assert.equal(grp('ha'), null);
     assert.equal(grp('olma'), null);
     assert.equal(grp('aka rost'), null);
     assert.equal(grp('ok'), null);
     assert.equal(grp('A'), null);
-    assert.equal(grp('A B C D E F G H I J K'), null);
+    assert.equal(grp('?'), null);
+    assert.equal(grp('halolmi?'), null);
+    assert.equal(grp('/start'), null);
+    assert.equal(grp('#123#'), null);
   }],
-  ['group: explicit format without a valid ticker -> error none', () => {
-    assert.deepEqual(grp('#123#'), { error: 'none' });
+  ['group: more than 10 tickers -> error too_many', () => {
+    assert.deepEqual(grp('$A $B $C $D $E $F $G $H $I $J $K'), { error: 'too_many' });
+  }],
+  ['private: question words are allowed', () => {
+    assert.deepEqual(priv('TTD halolmi?'), ok('TTD'));
+    assert.deepEqual(priv('joizmi nvda'), ok('NVDA'));
+    assert.deepEqual(priv('halolmi'), { error: 'none' });
   }],
   ['normalizeTicker', () => {
     assert.equal(normalizeTicker(' ttd. '), 'TTD');

@@ -18,20 +18,20 @@ Chart, narx, signal va boshqa trading funksiyalari yo‘q.
 
 | Yuborilgan xabar | Shaxsiy chat | Guruh |
 |---|---|---|
-| `TTD`, `ttd` | ✅ | ✅ faqat ro‘yxatda topilsa |
-| `TTD, AAPL, MSFT` yoki `TTD AAPL MSFT` | ✅ | ✅ faqat ro‘yxatda topilsa |
-| `$TTD` (matn ichida ham) | ✅ | ✅ |
-| `#TTD#`, `#TTD, AAPL#` | ✅ | ✅ |
-| `/check TTD` | ✅ | ✅ |
-| `#TTD` (bitta #, gap ichida ham) | ✅ | ✅ faqat ro‘yxatda topilsa |
-| `olma`, `aka`, `rost`, `ha`, `ok`… | — | — (jim: oddiy so‘zlar, `$OLMA` deb yozilsa tekshiriladi) |
-| `salom qalaysan` | ❌ Ticker topilmadi | — (jim) |
+| `TTD`, `ttd`, `TTD, AAPL, MSFT` | ✅ | ✅ faqat ro‘yxatda topilsa |
+| `$TTD`, `#TTD`, `#TTD#`, `$nvda $ttd` | ✅ | ✅ |
+| `TTD halolmi?`, `$nvda joizmi`, `TTD?` | ✅ | ✅ |
+| `@Islamiclybot TTD`, botga reply, `/check TTD` | ✅ | ✅ |
+| `Sen $ttd olasanmi`, `U #rmix# ni olmadi` (suhbat) | ✅ | — (jim) |
+| `Men ttd olaman`, `olma`, `aka`, `ha` | ❌ Ticker topilmadi | — (jim) |
+
+**Guruh qoidasi:** bot suhbatga qo‘shilmaydi. Xabar faqat tickerlardan (`$`/`#` bilan yoki belgisiz)
+va savol so‘zlaridan (`halol(mi)`, `joiz(mi)`, `harom(mi)`, `tekshir`, `?`) iborat bo‘lsagina javob beradi.
+Boshqa har qanday so‘z bo‘lsa — jim. Belgisiz oddiy `TTD` ga faqat ticker ro‘yxatda bo‘lsa javob beriladi.
 
 - Kichik harf katta harfga aylantiriladi (`ttd` → `TTD`), takrorlar bir marta tekshiriladi.
 - Bir xabarda ko‘pi bilan **10** ta ticker; xabarning faqat birinchi 300 belgisi o‘qiladi.
 - Guruhda bot javobni foydalanuvchi xabariga reply qilib yuboradi.
-- Guruhda oddiy `TTD` yoki bitta `#TTD` uchun ticker ro‘yxatda bo‘lmasa, bot jim turadi (oddiy so‘zlarga javob bermaslik uchun).
-  `$TTD`, `#TTD#` va `/check TTD` esa har doim javob oladi.
 
 ### Javoblar
 Joiz / nojoiz:

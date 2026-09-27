@@ -36,27 +36,30 @@ function normalizeTicker(raw) {
 /**
  * Reads tickers from a message.
  *
- *   format            private chat   group
- *   TTD / TTD AAPL    yes            soft: only if found in the list, common words skipped
- *   #TTD              yes            soft: only if found in the list
- *   $TTD              yes            yes
- *   #TTD, AAPL#       yes            yes
+ *   message                        private chat   group
+ *   TTD / ttd / TTD, AAPL          yes            yes if listed (soft), everyday words ignored
+ *   $TTD / #TTD / #TTD, AAPL#      yes            yes
+ *   TTD halolmi? / $nvda joizmi    yes            yes (question words are allowed)
+ *   Sen $ttd olasanmi              yes            no  — other words = conversation
+ *   Men ttd olaman                 error none     no
  *
- * mode: 'private' | 'group'. Commands (/check) are handled by the caller,
- * which passes the arguments here in 'private' mode.
+ * In a group the bot never joins a conversation: it answers only when the
+ * message is made of tickers (with or without $ / #) and, optionally, question
+ * words like "halolmi", "joizmi". Mentions (@bot) and replies to the bot are
+ * handled by the caller, which parses those in 'private' mode.
  *
  * Returns
- *   null                   not addressed to the bot (group chatter) -> stay silent
- *   { error: 'none' }      addressed to the bot but no valid ticker
- *   { error: 'too_many' }  more than INPUT.MAX_TICKERS unique tickers
- *   { tickers: [...] }     unique, upper-case, in message order
- *   { tickers, soft: true } group only: answer just when a ticker is in the list
+ *   null                    not addressed to the bot (group chatter) -> stay silent
+ *   { error: 'none' }       addressed to the bot but no valid ticker
+ *   { error: 'too_many' }   more than INPUT.MAX_TICKERS unique tickers
+ *   { tickers: [...] }      unique, upper-case, in message order
+ *   { tickers, soft: true } group only: plain tickers, answer just when one is in the list
  */
 function parseTickers(text, mode) {
-  const isGroup = mode === 'group';
   if (typeof text !== 'string') return null;
   const src = text.slice(0, INPUT.MAX_TEXT).replace(/@\w+/g, ' ').trim();
   if (!src || src.charAt(0) === '/') return null;
+  if (mode === 'group') return parseGroupMessage_(src);
 
   let raw = null; // tokens from an explicit bot format
 
@@ -72,14 +75,6 @@ function parseTickers(text, mode) {
     (raw = raw || []).push(m[2]);
   }
 
-  if (!raw && isGroup) {
-    // Soft formats in groups: "#UAMY" or a message made only of tickers ("TTD", "ttd aapl").
-    // The caller answers these only when at least one ticker is in the list, and
-    // everyday words that are also tickers (OLMA, AKA, ROST, NOW…) are skipped here.
-    const soft = groupSoftTickers_(src, first);
-    return soft ? { tickers: soft, soft: true } : null;
-  }
-
   if (!raw && first !== -1) {
     // Private chat, single '#': take the word right after it ("#TTD").
     const h = src.slice(first + 1).match(/^\s*([A-Za-z][A-Za-z.\-/]*)/);
@@ -88,12 +83,16 @@ function parseTickers(text, mode) {
   }
 
   if (!raw) {
-    // Private chat, plain text: every word has to look like a ticker,
-    // so "salom qalaysan" is not mistaken for two tickers.
-    raw = src.split(/[\s,;]+/).filter(Boolean);
-    if (!raw.every((w) => normalizeTicker(w))) return { error: 'none' };
+    // Private chat, plain text: every word has to look like a ticker (question
+    // words like "halolmi" are allowed), so "salom qalaysan" is not two tickers.
+    raw = src.split(/[\s,;]+/).filter((w) => w && !isQuestionWord_(w));
+    if (!raw.length || !raw.every((w) => normalizeTicker(w))) return { error: 'none' };
   }
 
+  return collectTickers_(raw);
+}
+
+function collectTickers_(raw) {
   const seen = {};
   const tickers = [];
   raw.forEach((r) => {
@@ -108,10 +107,19 @@ function parseTickers(text, mode) {
   return { tickers: tickers };
 }
 
+/** Words that turn a ticker into a question: "TTD halolmi?", "$nvda joizmi". */
+const QUESTION_WORDS_ = Object.freeze(['halol', 'halal', 'halolmi', 'halalmi', 'halolmu', 'joiz', 'joizmi', 'joizmu',
+  'nojoiz', 'nojoizmi', 'harom', 'haram', 'harommi', 'harammi', 'tekshir', 'tekshiring', 'check']);
+
+function isQuestionWord_(word) {
+  const w = String(word).toLowerCase().replace(/[‘’'`ʻʼ]/g, '').replace(/[?!.,:;]+/g, '');
+  return w === '' ? /\?/.test(word) : QUESTION_WORDS_.indexOf(w) !== -1;
+}
+
 /**
- * Short Uzbek/English words people write in chats. In groups a plain "olma" or
- * "aka" must not be read as a ticker, even though some of them are real tickers
- * (they can still be checked as $OLMA, #OLMA# or /check OLMA).
+ * Short Uzbek/English words people write in chats. A group message that contains
+ * one of them unmarked ("men ttd olma", "ha") is conversation, not a request,
+ * even though some are real tickers (they can still be checked as $OLMA or /check OLMA).
  */
 const GROUP_STOPWORDS_ = Object.freeze(('HA XA YO YOQ OK OKEY OKAY VA BU SHU MEN MN SEN SN BIZ SIZ ULAR NIMA KIM ' +
   'QANI BOR ZOR AKA UKA OPA BRO LOL YES NO HI HEY SALOM ENDI HOZIR BUGUN KECHA KEYIN LEKIN AMMO YANA HAM ' +
@@ -120,26 +128,37 @@ const GROUP_STOPWORDS_ = Object.freeze(('HA XA YO YOQ OK OKEY OKAY VA BU SHU MEN
   'TWO CAN GET AI').split(' '));
 
 /**
- * Group message without $ or #…#: either a single hashtag ("Sen nimaga #uamy olmading")
- * or a message where every word looks like a ticker ("TTD", "Dow", "ttd aapl").
- * Single letters and GROUP_STOPWORDS_ are dropped. Returns tickers or null.
+ * Group rule: every word must be a ticker ($TTD, #TTD, #TTD#, TTD) or a question
+ * word; anything else means people are talking and the bot stays silent.
+ * Marked tickers ($/#) or a question word make it an explicit request (always
+ * answered); plain tickers only are soft (answered only if found in the list).
  */
-function groupSoftTickers_(src, hashPos) {
-  let words;
-  if (hashPos !== -1) {
-    const h = src.slice(hashPos + 1).match(/^([A-Za-z][A-Za-z.\-]{0,7})(?![A-Za-z0-9])/);
-    words = h ? [h[1]] : [];
-  } else {
-    words = src.split(/[\s,;]+/).filter(Boolean);
-    if (words.length > INPUT.MAX_TICKERS || !words.every((w) => normalizeTicker(w))) return null;
+function parseGroupMessage_(src) {
+  const words = src.split(/[\s,;]+/).filter(Boolean);
+  const found = [];
+  let explicit = false;
+
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (isQuestionWord_(w)) {
+      explicit = true;
+      continue;
+    }
+    const bare = w.replace(/#/g, '');
+    if (bare === '' || /^[?!.:]+$/.test(bare)) continue; // lone "#", "?", "..."
+    const t = normalizeTicker(bare);
+    if (!t) return null; // an ordinary word -> conversation
+    const marked = /^[$#]/.test(w) || /#$/.test(w);
+    if (!marked && (t.length < 2 || GROUP_STOPWORDS_.indexOf(t) !== -1)) return null;
+    if (/\?/.test(w)) explicit = true; // "TTD?"
+    if (marked) explicit = true;
+    found.push(t);
   }
-  const out = [];
-  words.forEach((w) => {
-    const t = normalizeTicker(w);
-    if (!t || t.length < 2 || GROUP_STOPWORDS_.indexOf(t) !== -1 || out.indexOf(t) !== -1) return;
-    out.push(t);
-  });
-  return out.length ? out : null;
+  if (!found.length) return null;
+
+  const r = collectTickers_(found);
+  if (r.error) return r;
+  return explicit ? r : { tickers: r.tickers, soft: true };
 }
 
 /**
@@ -727,9 +746,17 @@ function handleUpdate_(update) {
 function addressedToBot_(msg) {
   const text = msg.text || '';
   if (msg.chat.type === 'private') return true;
-  if (text.charAt(0) === '/') return true;
+  if (text.charAt(0) === '/' || talksToBot_(msg, text)) return true;
   const parsed = parseTickers(text, 'group');
   return parsed !== null && !parsed.soft;
+}
+
+/** Group message that mentions @bot or replies to the bot's own message. */
+function talksToBot_(msg, text) {
+  const me = String(cfg_('BOT_USERNAME', '')).toLowerCase();
+  if (me && text.toLowerCase().indexOf('@' + me) !== -1) return true;
+  const to = msg.reply_to_message && msg.reply_to_message.from;
+  return !!(to && to.is_bot && me && String(to.username || '').toLowerCase() === me);
 }
 
 function handleMessage_(msg) {
@@ -747,8 +774,10 @@ function handleMessage_(msg) {
   if (text.charAt(0) === '/') {
     handleCommand_(msg, text, isPrivate);
   } else {
-    // Groups: null for normal conversation -> stay silent.
-    const parsed = parseTickers(text, isPrivate ? 'private' : 'group');
+    // Groups: null for normal conversation -> stay silent. A mention of the bot
+    // or a reply to it is a direct request and is read like a private message.
+    const direct = isPrivate || talksToBot_(msg, text);
+    const parsed = parseTickers(text, direct ? 'private' : 'group');
     if (parsed) answerParsed_(msg, parsed);
   }
 

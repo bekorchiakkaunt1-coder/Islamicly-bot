@@ -23,9 +23,17 @@ function handleUpdate_(update) {
 function addressedToBot_(msg) {
   const text = msg.text || '';
   if (msg.chat.type === 'private') return true;
-  if (text.charAt(0) === '/') return true;
+  if (text.charAt(0) === '/' || talksToBot_(msg, text)) return true;
   const parsed = parseTickers(text, 'group');
   return parsed !== null && !parsed.soft;
+}
+
+/** Group message that mentions @bot or replies to the bot's own message. */
+function talksToBot_(msg, text) {
+  const me = String(cfg_('BOT_USERNAME', '')).toLowerCase();
+  if (me && text.toLowerCase().indexOf('@' + me) !== -1) return true;
+  const to = msg.reply_to_message && msg.reply_to_message.from;
+  return !!(to && to.is_bot && me && String(to.username || '').toLowerCase() === me);
 }
 
 function handleMessage_(msg) {
@@ -43,8 +51,10 @@ function handleMessage_(msg) {
   if (text.charAt(0) === '/') {
     handleCommand_(msg, text, isPrivate);
   } else {
-    // Groups: null for normal conversation -> stay silent.
-    const parsed = parseTickers(text, isPrivate ? 'private' : 'group');
+    // Groups: null for normal conversation -> stay silent. A mention of the bot
+    // or a reply to it is a direct request and is read like a private message.
+    const direct = isPrivate || talksToBot_(msg, text);
+    const parsed = parseTickers(text, direct ? 'private' : 'group');
     if (parsed) answerParsed_(msg, parsed);
   }
 
