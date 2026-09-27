@@ -207,7 +207,7 @@
 
     google.script.run.withSuccessHandler((m) => {
       $('meta').textContent = m.total
-        ? `Joiz: ${m.halal} · Nojoiz: ${m.notHalal} · Baza: ${m.date}`
+        ? `📅 Baza yangilangan sana: ${m.date}`
         : 'Baza hali to‘ldirilmagan';
     }).getMeta();
 
