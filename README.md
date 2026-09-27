@@ -1,4 +1,4 @@
-# Islamicly-bot — Ticker joizlik boti (Telegram + Google Apps Script)
+# Joiz Tekshiruv (@Islamiclybot) — Ticker joizlik boti (Telegram + Google Apps Script)
 
 Foydalanuvchi aksiya tickerini yuboradi, bot uni **Islamicly ro‘yxatidan** tekshiradi:
 
@@ -8,7 +8,7 @@ Trade Desk Inc
 ```
 
 Baza — Islamicly aksiyalar sahifasining to‘liq nusxasi (`.txt`, Google Drive’da): ~8800 ticker,
-Compliant → **JOIZ**, Non Compliant → **NOJOIZ**. Ro‘yxatda umuman yo‘q ticker — "MA’LUMOT TOPILMADI"
+Compliant → **JOIZ**, Non Compliant → **NOJOIZ**. Ro‘yxatda umuman yo‘q ticker — "RO‘YXATDA YO‘Q"
 (bu nojoiz degani emas).
 Chart, narx, signal va boshqa trading funksiyalari yo‘q.
 
@@ -24,7 +24,7 @@ Chart, narx, signal va boshqa trading funksiyalari yo‘q.
 | `#TTD#`, `#TTD, AAPL#` | ✅ | ✅ |
 | `/check TTD` | ✅ | ✅ |
 | `#TTD` (bitta #) | ✅ | — (jim) |
-| `salom qalaysan` | ❌ Ticker aniqlanmadi | — (jim) |
+| `salom qalaysan` | ❌ Ticker topilmadi | — (jim) |
 
 - Kichik harf katta harfga aylantiriladi (`ttd` → `TTD`), takrorlar bir marta tekshiriladi.
 - Bir xabarda ko‘pi bilan **10** ta ticker; xabarning faqat birinchi 300 belgisi o‘qiladi.
@@ -38,10 +38,10 @@ Trade Desk Inc         JPMorgan Chase & Co
 ```
 Ro‘yxatda yo‘q:
 ```
-⚠️ XYZ — MA’LUMOT TOPILMADI
+⚠️ XYZ — RO‘YXATDA YO‘Q
 
-Bu ticker joriy ro‘yxatda mavjud emas.
-Bu natija tickerning nojoizligini anglatmaydi.
+Bu ticker Islamicly ro‘yxatida topilmadi.
+Bu uning nojoiz ekanini anglatmaydi — islamicly.com’da alohida tekshiring.
 ```
 Bitta ticker ikki xil kompaniyada (ro‘yxatda 9 ta shunday, masalan DOW):
 ```
@@ -49,19 +49,19 @@ Bitta ticker ikki xil kompaniyada (ro‘yxatda 9 ta shunday, masalan DOW):
 ✅ Dow Chemical Co — JOIZ
 ❌ Dow Inc — NOJOIZ
 
-Bu ticker ro‘yxatda ikki xil kompaniyaga tegishli. Kompaniya nomiga qarab tekshiring.
+Bu ticker ro‘yxatda ikki kompaniyada uchraydi. Sizga keraklisini kompaniya nomi bo‘yicha aniqlang.
 ```
 Bir nechta ticker:
 ```
-📋 TEKSHIRUV NATIJASI
+📋 NATIJA
 
 ✅ TTD — JOIZ · Trade Desk Inc
 ❌ JPM — NOJOIZ · JPMorgan Chase & Co
-⚠️ XYZ — MA’LUMOT TOPILMADI
+⚠️ XYZ — RO‘YXATDA YO‘Q
 
-⚠️ MA’LUMOT TOPILMADI — ticker joriy ro‘yxatda mavjud emas. Bu natija tickerning nojoizligini anglatmaydi.
+⚠️ Ro‘yxatda yo‘q ticker nojoiz degani emas — islamicly.com’da alohida tekshiring.
 ```
-Ticker aniqlanmasa — `❌ Ticker aniqlanmadi` + misollar; 10 tadan ko‘p — `⚠️ Bir xabarda ko‘pi bilan 10 ta ticker yuboring.`;
+Ticker aniqlanmasa — `❌ Ticker topilmadi. Masalan: …`; 10 tadan ko‘p — `⚠️ Bir xabarda ko‘pi bilan 10 ta ticker yuboring.`;
 texnik xato — `⚠️ Vaqtinchalik xatolik…` (tafsilot faqat Apps Script Executions logida).
 
 
@@ -75,7 +75,7 @@ texnik xato — `⚠️ Vaqtinchalik xatolik…` (tafsilot faqat Apps Script Exe
 | `/reload` | admin | `CSV_FILE_ID` dagi faylni qayta o‘qish + oldingi ro‘yxatga nisbatan o‘zgarishlar |
 | `/health` | admin | Bot, CSV fayl va baza holati |
 | `/stats` | admin | Joiz tickerlar, jami so‘rovlar, tekshirilgan tickerlar, foydalanuvchilar |
-| `/update` | admin | `/reload` + hammaga "✅ Baza yangilandi" xabari |
+| `/update` | admin | `/reload` + hammaga "✅ Ro‘yxat yangilandi" xabari |
 | `/broadcast matn` | admin | Hammaga xabar (avval sizga namuna keladi) |
 | `/cancel` | admin | Yuborishni to‘xtatish |
 | `.txt` / `.csv` fayl | admin | Drive’siz bazani almashtirish |

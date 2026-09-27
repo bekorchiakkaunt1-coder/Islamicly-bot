@@ -72,8 +72,8 @@
 </head>
 <body>
   <header>
-    <h1>🕌 Halal Stock Screener</h1>
-    <p id="meta">Ma’lumotlar yuklanmoqda…</p>
+    <h1>🕌 Joiz Tekshiruv</h1>
+    <p id="meta">Yuklanmoqda…</p>
   </header>
 
   <main>
@@ -93,14 +93,13 @@
     <div class="suggest" id="recent"></div>
 
     <p class="note">
-      📌 Agar aksiya halolligiga shubhangiz bo‘lsa,
-      <a href="https://islamicly.com" target="_blank" rel="noopener">islamicly.com</a>
-      web sayti bilan solishtirib ko‘rishingiz mumkin.
+      ℹ️ Ma’lumot manbasi: Islamicly. Muhim qaror oldidan
+      <a href="https://islamicly.com" target="_blank" rel="noopener">islamicly.com</a>’da tekshirib oling.
     </p>
   </main>
 
   <script>
-    const LABEL = { HALAL: '✅ JOIZ', NOT_HALAL: '❌ NOJOIZ', DOUBTFUL: '⚠️ SHUBHALI', NOT_FOUND: '⚠️ MA’LUMOT TOPILMADI', CONFLICT: '⚠️ 2 XIL KOMPANIYA' };
+    const LABEL = { HALAL: '✅ JOIZ', NOT_HALAL: '❌ NOJOIZ', DOUBTFUL: '⚠️ SHUBHALI', NOT_FOUND: '⚠️ RO‘YXATDA YO‘Q', CONFLICT: '⚠️ 2 XIL KOMPANIYA' };
     const $ = (id) => document.getElementById(id);
     const tg = window.Telegram && window.Telegram.WebApp;
     if (tg) { try { tg.ready(); tg.expand(); } catch (e) {} }
@@ -135,7 +134,7 @@
         return;
       }
       if (!data.results.length) {
-        box.appendChild(el('div', 'error', '❌ Ticker aniqlanmadi. Misol: TTD yoki TTD, AAPL, MSFT'));
+        box.appendChild(el('div', 'error', '❌ Ticker topilmadi. Masalan: TTD yoki TTD, AAPL, MSFT'));
         return;
       }
       data.results.forEach((r) => {
@@ -152,7 +151,7 @@
       });
       if (data.results.some((r) => r.status === 'NOT_FOUND')) {
         box.appendChild(el('div', 'empty',
-          'MA’LUMOT TOPILMADI — ticker joriy ro‘yxatda yo‘q. Bu nojoizlikni anglatmaydi.'));
+          'Ro‘yxatda yo‘q ticker nojoiz degani emas — islamicly.com’da alohida tekshiring.'));
       }
       const recent = data.results.map((r) => ({ ticker: r.ticker, status: r.status }))
         .concat(store.get().filter((x) => !data.results.some((r) => r.ticker === x.ticker)))
@@ -208,7 +207,7 @@
     google.script.run.withSuccessHandler((m) => {
       $('meta').textContent = m.total
         ? `📅 Baza yangilangan sana: ${m.date}`
-        : 'Baza hali to‘ldirilmagan';
+        : 'Ro‘yxat hali yuklanmagan';
     }).getMeta();
 
     renderRecent();

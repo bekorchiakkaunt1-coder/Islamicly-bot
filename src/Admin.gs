@@ -4,7 +4,7 @@
  *                       report what changed since the previous list
  *   /health             bot, database file and database status
  *   /stats              database size, request counters, users
- *   /update             /reload + send the "Baza yangilandi" notice to everyone
+ *   /update             /reload + send the "Ro‘yxat yangilandi" notice to everyone
  *   /broadcast <text>   send a message (HTML allowed) to all users and groups
  *   /cancel             stop a running broadcast
  *   send a .txt/.csv    replace the database without Drive

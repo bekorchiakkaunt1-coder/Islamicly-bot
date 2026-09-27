@@ -11,13 +11,14 @@
 
 function setup() {
   if (!cfg_('SHEET_ID')) {
-    const ss = SpreadsheetApp.create('HSS — Halal Stock Database');
+    const ss = SpreadsheetApp.create(DB_SHEET_NAME);
     setCfg_('SHEET_ID', ss.getId());
     console.log('Yangi jadval yaratildi: ' + ss.getUrl());
   }
   if (!cfg_('WEBHOOK_SECRET')) setCfg_('WEBHOOK_SECRET', newSecret_());
 
   const ss = openDb_();
+  if (ss.getName() !== DB_SHEET_NAME) ss.rename(DB_SHEET_NAME);
   ensureSheet_(ss, SHEETS.STOCKS, ['Ticker', 'Status', 'Company', 'Sector', 'UpdatedAt']);
   ensureSheet_(ss, SHEETS.USERS, ['ChatId', 'Type', 'Username', 'Name', 'FirstSeen', 'LastSeen', 'Status']);
   const sheet1 = ss.getSheetByName('Sheet1') || ss.getSheetByName('Лист1');
@@ -79,13 +80,14 @@ function setBotUi() {
     commands: [
       { command: 'start', description: 'Botni ishga tushirish' },
       { command: 'check', description: 'Tickerni tekshirish: /check TTD' },
-      { command: 'help', description: 'Yordam' },
+      { command: 'help', description: 'Qanday ishlatish' },
     ],
   });
+  tg_('setMyName', { name: BOT_NAME });
   tg_('setMyDescription', {
     description:
-      'Aksiya tickerini yuboring — bot uni Islamicly ro‘yxatidan tekshirib, joiz yoki nojoizligini aytadi.\n\n' +
-      'Misollar: TTD, $TTD, #TTD#, /check TTD',
+      '🕌 Joiz Tekshiruv — AQSh aksiyalarining joizligini Islamicly ro‘yxati bo‘yicha tekshiradi.\n\n' +
+      'Ticker yozing: TTD, $TTD yoki /check TTD',
   });
   const url = webAppUrl_();
   if (url) {

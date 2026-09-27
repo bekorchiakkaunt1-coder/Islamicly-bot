@@ -68,9 +68,9 @@ function answerParsed_(msg, parsed) {
 
 /**
  * One ticker:
- *   ✅ TTD — JOIZ            ⚠️ XYZ — MA’LUMOT TOPILMADI      ⚠️ DOW — 2 XIL KOMPANIYA
+ *   ✅ TTD — JOIZ            ⚠️ XYZ — RO‘YXATDA YO‘Q          ⚠️ DOW — 2 XIL KOMPANIYA
  *   Trade Desk Inc           (explanation)                    ✅ Dow Chemical Co — JOIZ ...
- * Several: "📋 TEKSHIRUV NATIJASI" + "✅ TTD — JOIZ · Trade Desk Inc" per line.
+ * Several: "📋 NATIJA" + "✅ TTD — JOIZ · Trade Desk Inc" per line.
  */
 function formatResults_(results) {
   const head = (r) => `${STATUS_ICON[r.status]} ${escapeHtml_(r.ticker)} — ${STATUS_WORD[r.status]}`;

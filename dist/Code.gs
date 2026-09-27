@@ -230,8 +230,11 @@ function diffIndexes(oldMap, newMap) {
  *   MENU_BUTTON_TEXT  text of the Mini App button in the chat (default: Open)
  *
  * Compliant = JOIZ, Non Compliant = NOJOIZ. A ticker missing from the file is
- * "MA’LUMOT TOPILMADI" — never NOJOIZ.
+ * "RO‘YXATDA YO‘Q" — never NOJOIZ.
  */
+
+const BOT_NAME = 'Joiz Tekshiruv';
+const DB_SHEET_NAME = 'Joiz Tekshiruv — baza';
 
 const SHEETS = Object.freeze({ STOCKS: 'Stocks', USERS: 'Users' });
 
@@ -246,7 +249,7 @@ const STATUS_WORD = Object.freeze({
   HALAL: 'JOIZ',
   NOT_HALAL: 'NOJOIZ',
   DOUBTFUL: 'SHUBHALI',
-  NOT_FOUND: 'MA’LUMOT TOPILMADI',
+  NOT_FOUND: 'RO‘YXATDA YO‘Q',
   CONFLICT: '2 XIL KOMPANIYA',
 });
 
@@ -261,27 +264,25 @@ const EXAMPLES = 'TTD\n$TTD\n#TTD#\n/check TTD';
 
 const TEXT = Object.freeze({
   START:
-    'Assalomu alaykum! 👋\n\n' +
-    'Aksiya tickerini yuboring. Bot uni Islamicly ro‘yxatidan tekshirib, joiz yoki nojoizligini aytadi.\n\n' +
-    'Misollar:\n' + EXAMPLES + '\n\n' +
-    'Bir nechta ticker:\nTTD, AAPL, MSFT',
+    'Assalomu alaykum! Joiz Tekshiruv botiga xush kelibsiz 🕌\n\n' +
+    'Ticker yozing — Islamicly ro‘yxati bo‘yicha joiz yoki nojoizligini darhol aytaman.\n\n' +
+    'Yozish usullari:\n' + EXAMPLES + '\n\n' +
+    'Bir nechta ticker (10 tagacha):\nTTD, AAPL, MSFT',
   NOT_FOUND_NOTE:
-    'Bu ticker joriy ro‘yxatda mavjud emas.\n' +
-    'Bu natija tickerning nojoizligini anglatmaydi.',
+    'Bu ticker Islamicly ro‘yxatida topilmadi.\n' +
+    'Bu uning nojoiz ekanini anglatmaydi — islamicly.com’da alohida tekshiring.',
   NOT_FOUND_NOTE_MANY:
-    '⚠️ MA’LUMOT TOPILMADI — ticker joriy ro‘yxatda mavjud emas. ' +
-    'Bu natija tickerning nojoizligini anglatmaydi.',
-  CONFLICT_NOTE: 'Bu ticker ro‘yxatda ikki xil kompaniyaga tegishli. Kompaniya nomiga qarab tekshiring.',
-  RESULT_HEADER: '📋 TEKSHIRUV NATIJASI',
-  NO_TICKER: '❌ Ticker aniqlanmadi\n\nMisollar:\n' + EXAMPLES,
+    '⚠️ Ro‘yxatda yo‘q ticker nojoiz degani emas — islamicly.com’da alohida tekshiring.',
+  CONFLICT_NOTE: 'Bu ticker ro‘yxatda ikki kompaniyada uchraydi. Sizga keraklisini kompaniya nomi bo‘yicha aniqlang.',
+  RESULT_HEADER: '📋 NATIJA',
+  NO_TICKER: '❌ Ticker topilmadi. Masalan: TTD, $TTD yoki /check TTD',
   // A function: INPUT lives in Parser.gs, which may load after this file.
   TOO_MANY: () => `⚠️ Bir xabarda ko‘pi bilan ${INPUT.MAX_TICKERS} ta ticker yuboring.`,
   TEMP_ERROR: '⚠️ Vaqtinchalik xatolik. Birozdan keyin qayta urinib ko‘ring.',
-  MINI_APP_BUTTON: '🔎 Mini App',
+  MINI_APP_BUTTON: '🔎 Ilovani ochish',
   DB_UPDATED: (meta) =>
-    '✅ Baza yangilandi\n' +
-    `📊 Joiz tickerlar: ${meta.halal} · Nojoiz: ${meta.notHalal}\n` +
-    `📅 Baza: ${databaseDate_(meta)}`,
+    '✅ Ro‘yxat yangilandi\n' +
+    `📅 Sana: ${databaseDate_(meta)}`,
 });
 
 let PROPS_MEMO_ = null;
@@ -378,7 +379,7 @@ function sendMessage_(chatId, html, opts) {
  * Stock database: Google Sheet "Stocks" (Ticker | Status | Company | Sector | UpdatedAt),
  * filled from a Drive file (CSV_FILE_ID): either a copy of the Islamicly stock list page
  * (.txt, Compliant + Non Compliant) or a CSV. A ticker missing from it is NOT_FOUND
- * ("MA’LUMOT TOPILMADI"); a ticker used by two companies with different statuses is CONFLICT.
+ * ("RO‘YXATDA YO‘Q"); a ticker used by two companies with different statuses is CONFLICT.
  *
  * Hot path never touches the sheet: tickers are grouped by first letter and each group
  * is stored in CacheService as lines "TICKER<TAB>code<TAB>Company", so a lookup reads
@@ -730,9 +731,9 @@ function answerParsed_(msg, parsed) {
 
 /**
  * One ticker:
- *   ✅ TTD — JOIZ            ⚠️ XYZ — MA’LUMOT TOPILMADI      ⚠️ DOW — 2 XIL KOMPANIYA
+ *   ✅ TTD — JOIZ            ⚠️ XYZ — RO‘YXATDA YO‘Q          ⚠️ DOW — 2 XIL KOMPANIYA
  *   Trade Desk Inc           (explanation)                    ✅ Dow Chemical Co — JOIZ ...
- * Several: "📋 TEKSHIRUV NATIJASI" + "✅ TTD — JOIZ · Trade Desk Inc" per line.
+ * Several: "📋 NATIJA" + "✅ TTD — JOIZ · Trade Desk Inc" per line.
  */
 function formatResults_(results) {
   const head = (r) => `${STATUS_ICON[r.status]} ${escapeHtml_(r.ticker)} — ${STATUS_WORD[r.status]}`;
@@ -858,7 +859,7 @@ function rememberChat_(chat, from) {
  *                       report what changed since the previous list
  *   /health             bot, database file and database status
  *   /stats              database size, request counters, users
- *   /update             /reload + send the "Baza yangilandi" notice to everyone
+ *   /update             /reload + send the "Ro‘yxat yangilandi" notice to everyone
  *   /broadcast <text>   send a message (HTML allowed) to all users and groups
  *   /cancel             stop a running broadcast
  *   send a .txt/.csv    replace the database without Drive
@@ -1137,7 +1138,7 @@ function doPost(e) {
 
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('MiniApp')
-    .setTitle('Halal Stock Screener')
+    .setTitle('Joiz Tekshiruv')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
@@ -1201,13 +1202,14 @@ function isDuplicate_(updateId) {
 
 function setup() {
   if (!cfg_('SHEET_ID')) {
-    const ss = SpreadsheetApp.create('HSS — Halal Stock Database');
+    const ss = SpreadsheetApp.create(DB_SHEET_NAME);
     setCfg_('SHEET_ID', ss.getId());
     console.log('Yangi jadval yaratildi: ' + ss.getUrl());
   }
   if (!cfg_('WEBHOOK_SECRET')) setCfg_('WEBHOOK_SECRET', newSecret_());
 
   const ss = openDb_();
+  if (ss.getName() !== DB_SHEET_NAME) ss.rename(DB_SHEET_NAME);
   ensureSheet_(ss, SHEETS.STOCKS, ['Ticker', 'Status', 'Company', 'Sector', 'UpdatedAt']);
   ensureSheet_(ss, SHEETS.USERS, ['ChatId', 'Type', 'Username', 'Name', 'FirstSeen', 'LastSeen', 'Status']);
   const sheet1 = ss.getSheetByName('Sheet1') || ss.getSheetByName('Лист1');
@@ -1269,13 +1271,14 @@ function setBotUi() {
     commands: [
       { command: 'start', description: 'Botni ishga tushirish' },
       { command: 'check', description: 'Tickerni tekshirish: /check TTD' },
-      { command: 'help', description: 'Yordam' },
+      { command: 'help', description: 'Qanday ishlatish' },
     ],
   });
+  tg_('setMyName', { name: BOT_NAME });
   tg_('setMyDescription', {
     description:
-      'Aksiya tickerini yuboring — bot uni Islamicly ro‘yxatidan tekshirib, joiz yoki nojoizligini aytadi.\n\n' +
-      'Misollar: TTD, $TTD, #TTD#, /check TTD',
+      '🕌 Joiz Tekshiruv — AQSh aksiyalarining joizligini Islamicly ro‘yxati bo‘yicha tekshiradi.\n\n' +
+      'Ticker yozing: TTD, $TTD yoki /check TTD',
   });
   const url = webAppUrl_();
   if (url) {

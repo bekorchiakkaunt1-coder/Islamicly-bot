@@ -12,8 +12,11 @@
  *   MENU_BUTTON_TEXT  text of the Mini App button in the chat (default: Open)
  *
  * Compliant = JOIZ, Non Compliant = NOJOIZ. A ticker missing from the file is
- * "MA’LUMOT TOPILMADI" — never NOJOIZ.
+ * "RO‘YXATDA YO‘Q" — never NOJOIZ.
  */
+
+const BOT_NAME = 'Joiz Tekshiruv';
+const DB_SHEET_NAME = 'Joiz Tekshiruv — baza';
 
 const SHEETS = Object.freeze({ STOCKS: 'Stocks', USERS: 'Users' });
 
@@ -28,7 +31,7 @@ const STATUS_WORD = Object.freeze({
   HALAL: 'JOIZ',
   NOT_HALAL: 'NOJOIZ',
   DOUBTFUL: 'SHUBHALI',
-  NOT_FOUND: 'MA’LUMOT TOPILMADI',
+  NOT_FOUND: 'RO‘YXATDA YO‘Q',
   CONFLICT: '2 XIL KOMPANIYA',
 });
 
@@ -43,27 +46,25 @@ const EXAMPLES = 'TTD\n$TTD\n#TTD#\n/check TTD';
 
 const TEXT = Object.freeze({
   START:
-    'Assalomu alaykum! 👋\n\n' +
-    'Aksiya tickerini yuboring. Bot uni Islamicly ro‘yxatidan tekshirib, joiz yoki nojoizligini aytadi.\n\n' +
-    'Misollar:\n' + EXAMPLES + '\n\n' +
-    'Bir nechta ticker:\nTTD, AAPL, MSFT',
+    'Assalomu alaykum! Joiz Tekshiruv botiga xush kelibsiz 🕌\n\n' +
+    'Ticker yozing — Islamicly ro‘yxati bo‘yicha joiz yoki nojoizligini darhol aytaman.\n\n' +
+    'Yozish usullari:\n' + EXAMPLES + '\n\n' +
+    'Bir nechta ticker (10 tagacha):\nTTD, AAPL, MSFT',
   NOT_FOUND_NOTE:
-    'Bu ticker joriy ro‘yxatda mavjud emas.\n' +
-    'Bu natija tickerning nojoizligini anglatmaydi.',
+    'Bu ticker Islamicly ro‘yxatida topilmadi.\n' +
+    'Bu uning nojoiz ekanini anglatmaydi — islamicly.com’da alohida tekshiring.',
   NOT_FOUND_NOTE_MANY:
-    '⚠️ MA’LUMOT TOPILMADI — ticker joriy ro‘yxatda mavjud emas. ' +
-    'Bu natija tickerning nojoizligini anglatmaydi.',
-  CONFLICT_NOTE: 'Bu ticker ro‘yxatda ikki xil kompaniyaga tegishli. Kompaniya nomiga qarab tekshiring.',
-  RESULT_HEADER: '📋 TEKSHIRUV NATIJASI',
-  NO_TICKER: '❌ Ticker aniqlanmadi\n\nMisollar:\n' + EXAMPLES,
+    '⚠️ Ro‘yxatda yo‘q ticker nojoiz degani emas — islamicly.com’da alohida tekshiring.',
+  CONFLICT_NOTE: 'Bu ticker ro‘yxatda ikki kompaniyada uchraydi. Sizga keraklisini kompaniya nomi bo‘yicha aniqlang.',
+  RESULT_HEADER: '📋 NATIJA',
+  NO_TICKER: '❌ Ticker topilmadi. Masalan: TTD, $TTD yoki /check TTD',
   // A function: INPUT lives in Parser.gs, which may load after this file.
   TOO_MANY: () => `⚠️ Bir xabarda ko‘pi bilan ${INPUT.MAX_TICKERS} ta ticker yuboring.`,
   TEMP_ERROR: '⚠️ Vaqtinchalik xatolik. Birozdan keyin qayta urinib ko‘ring.',
-  MINI_APP_BUTTON: '🔎 Mini App',
+  MINI_APP_BUTTON: '🔎 Ilovani ochish',
   DB_UPDATED: (meta) =>
-    '✅ Baza yangilandi\n' +
-    `📊 Joiz tickerlar: ${meta.halal} · Nojoiz: ${meta.notHalal}\n` +
-    `📅 Baza: ${databaseDate_(meta)}`,
+    '✅ Ro‘yxat yangilandi\n' +
+    `📅 Sana: ${databaseDate_(meta)}`,
 });
 
 let PROPS_MEMO_ = null;

@@ -23,7 +23,7 @@ function doPost(e) {
 
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('MiniApp')
-    .setTitle('Halal Stock Screener')
+    .setTitle('Joiz Tekshiruv')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }

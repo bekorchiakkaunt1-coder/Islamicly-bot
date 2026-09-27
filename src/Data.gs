@@ -2,7 +2,7 @@
  * Stock database: Google Sheet "Stocks" (Ticker | Status | Company | Sector | UpdatedAt),
  * filled from a Drive file (CSV_FILE_ID): either a copy of the Islamicly stock list page
  * (.txt, Compliant + Non Compliant) or a CSV. A ticker missing from it is NOT_FOUND
- * ("MA’LUMOT TOPILMADI"); a ticker used by two companies with different statuses is CONFLICT.
+ * ("RO‘YXATDA YO‘Q"); a ticker used by two companies with different statuses is CONFLICT.
  *
  * Hot path never touches the sheet: tickers are grouped by first letter and each group
  * is stored in CacheService as lines "TICKER<TAB>code<TAB>Company", so a lookup reads
