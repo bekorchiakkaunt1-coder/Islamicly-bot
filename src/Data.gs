@@ -249,7 +249,7 @@ function replaceStocks_(rows) {
  * the old database stays untouched in that case.
  */
 function importDatabaseText_(text, tradable) {
-  const clean = String(text || '').replace(/^﻿/, '');
+  const clean = String(text || '').replace(/^\uFEFF/, '');
   let rows;
   let skipped;
 
@@ -303,7 +303,7 @@ function loadTradable_() {
   if (file.getMimeType() === MimeType.GOOGLE_DOCS || file.getMimeType() === MimeType.GOOGLE_SHEETS) {
     throw new Error('Savdo ro‘yxati Google Sheets’ga aylantirilgan. Oddiy .csv sifatida yuklang.');
   }
-  const text = file.getBlob().getDataAsString('UTF-8').replace(/^﻿/, '');
+  const text = file.getBlob().getDataAsString('UTF-8').replace(/^\uFEFF/, '');
   const firstLine = text.split(/\r?\n/, 1)[0];
   const table = Utilities.parseCsv(text, firstLine.indexOf(';') > -1 && firstLine.indexOf(',') === -1 ? ';' : ',');
   const parsed = parseStocksCsv(table);

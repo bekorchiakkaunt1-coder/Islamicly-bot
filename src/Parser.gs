@@ -282,7 +282,7 @@ const DUMP_STATUS_ = Object.freeze({ 'Compliant': STATUS.HALAL, 'Non Compliant':
  * statuses (two different companies) both rows are kept.
  */
 function parseIslamiclyDump(text) {
-  const lines = String(text || '').replace(/^﻿/, '').split(/\r?\n/);
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
   const u = String(text).match(/Universe\s*\((\d+)\)/);
   const out = { rows: [], declared: u ? Number(u[1]) : null, found: 0, skipped: 0 };
   const seen = {}; // ticker -> { STATUS: true }
