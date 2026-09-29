@@ -6,9 +6,12 @@ const vm = require('node:vm');
 
 const code = fs.readFileSync(path.join(__dirname, '..', 'src', 'Parser.gs'), 'utf8');
 const api = vm.runInNewContext(
-  code + '\n;({ parseTickers, normalizeTicker, normalizeStatus, parseStocksCsv, parseIslamiclyDump, looksLikeIslamiclyDump, diffIndexes, STATUS })',
+  code + '\n;({ parseTickers, normalizeTicker, normalizeStatus, parseStocksCsv, parseIslamiclyDump, looksLikeIslamiclyDump, diffIndexes, applyTradable, tradableExtras, extractFileDate, csvLatestDate, STATUS })',
 );
-const { parseTickers, normalizeTicker, normalizeStatus, parseStocksCsv, parseIslamiclyDump, looksLikeIslamiclyDump, diffIndexes, STATUS } = api;
+const {
+  parseTickers, normalizeTicker, normalizeStatus, parseStocksCsv, parseIslamiclyDump, looksLikeIslamiclyDump,
+  diffIndexes, applyTradable, tradableExtras, extractFileDate, csvLatestDate, STATUS,
+} = api;
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
 const priv = (text) => plain(parseTickers(text, 'private'));
@@ -148,11 +151,13 @@ const cases = [
       ['BRK.B', 'HALAL', 'Berkshire', 'Financial'],
     ]);
     assert.equal(r.skipped, 1);
+    assert.equal(r.hasStatus, false);
   }],
   ['parseStocksCsv: with Status column, no ticker column', () => {
     const r = plain(parseStocksCsv([['Symbol', 'Compliance'], ['TSLA', 'Halal'], ['AHTE', 'Not Halal'], ['X', '?']]));
     assert.deepEqual(r.rows, [['TSLA', 'HALAL', '', ''], ['AHTE', 'NOT_HALAL', '', '']]);
     assert.equal(r.skipped, 1);
+    assert.equal(r.hasStatus, true);
     assert.equal(parseStocksCsv([['Company', 'Sector']]), null);
   }],
   ['parseIslamiclyDump: real page copy (tests/fixtures/islamicly_sample.txt)', () => {
@@ -177,6 +182,37 @@ const cases = [
   }],
   ['looksLikeIslamiclyDump: CSV is not a dump', () => {
     assert.equal(looksLikeIslamiclyDump('Ticker,Company,Sector\nTTD,Trade Desk Inc,Technology\n'), false);
+  }],
+  ['extractFileDate: date from the file name', () => {
+    assert.equal(extractFileDate('29.09.2026.txt'), '29.09.2026');
+    assert.equal(extractFileDate('29.09.2026 toza baza.csv'), '29.09.2026');
+    assert.equal(extractFileDate('stocks_cleaned_6.10.2026.csv'), '06.10.2026');
+    assert.equal(extractFileDate('2026-09-29 baza.csv'), '29.09.2026');
+    assert.equal(extractFileDate('baza.csv'), null);
+    assert.equal(extractFileDate('29.092026.txt'), null);
+    assert.equal(extractFileDate('31.13.2026.txt'), null);
+    assert.equal(extractFileDate(''), null);
+  }],
+  ['csvLatestDate: newest Last_Updated value', () => {
+    assert.equal(csvLatestDate([
+      ['Ticker', 'Company', 'Sector', 'Last_Updated'],
+      ['NVDA', 'NVIDIA', 'Tech', '2026-09-28 04:51'],
+      ['AAPL', 'Apple', 'Tech', '2026-09-29 04:51'],
+    ]), '29.09.2026');
+    assert.equal(csvLatestDate([['Ticker', 'Company'], ['NVDA', 'NVIDIA']]), null);
+    assert.equal(csvLatestDate([['Ticker', 'Last_Updated']]), null);
+  }],
+  ['applyTradable: flags only halal tickers, only when the list is known', () => {
+    const rows = [['NVDA', 'HALAL', 'a', 's'], ['XYZ', 'HALAL', 'b', 's'], ['JPM', 'NOT_HALAL', 'c', 's']];
+    assert.deepEqual(plain(applyTradable(rows, { NVDA: true, JPM: true })), [
+      ['NVDA', 'HALAL', 'a', 's', 'Y'], ['XYZ', 'HALAL', 'b', 's', 'N'], ['JPM', 'NOT_HALAL', 'c', 's', ''],
+    ]);
+    assert.deepEqual(plain(applyTradable(rows, null)).map((r) => r[4]), ['', '', '']);
+  }],
+  ['tradableExtras: tradable tickers that are not halal in the main list', () => {
+    const rows = [['NVDA', 'HALAL', '', ''], ['JPM', 'NOT_HALAL', '', '']];
+    assert.deepEqual(plain(tradableExtras(rows, ['NVDA', 'JPM', 'ZZZ'])), ['JPM', 'ZZZ']);
+    assert.deepEqual(plain(tradableExtras(rows, ['NVDA'])), []);
   }],
   ['diffIndexes', () => {
     const d = plain(diffIndexes(

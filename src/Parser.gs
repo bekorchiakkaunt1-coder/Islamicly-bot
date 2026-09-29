@@ -158,9 +158,9 @@ function parseGroupMessage_(src) {
 }
 
 /**
- * Parsed CSV rows (first row = header) -> { rows: [[ticker, STATUS, company, sector]], skipped }.
+ * Parsed CSV rows (first row = header) -> { rows: [[ticker, STATUS, company, sector]], skipped, hasStatus }.
  * Required column: Ticker/Symbol. Optional: Status/Compliance, Company/Name, Sector.
- * Without a Status column the file is a halal list: every row is HALAL.
+ * Without a Status column the file is a halal list: every row is HALAL (hasStatus = false).
  * Returns null when no ticker column is found.
  */
 function parseStocksCsv(table) {
@@ -192,7 +192,62 @@ function parseStocksCsv(table) {
       rows.push(row);
     }
   }
-  return { rows: rows, skipped: skipped };
+  return { rows: rows, skipped: skipped, hasStatus: si >= 0 };
+}
+
+/* --------------------- Tradable list (cleaned CSV) and dates --------------------- */
+
+/**
+ * Adds the 5th column "tradable" to database rows [[ticker, STATUS, company, sector]]:
+ * 'Y' / 'N' for a HALAL ticker that is / is not in the tradable list, '' otherwise
+ * (not halal, or no tradable list at all -> nothing is known, so no warning is shown).
+ * `tradableSet` is { TICKER: true } or null.
+ */
+function applyTradable(rows, tradableSet) {
+  return rows.map((r) => {
+    const flag = tradableSet && r[1] === STATUS.HALAL ? (tradableSet[r[0]] ? 'Y' : 'N') : '';
+    return [r[0], r[1], r[2], r[3], flag];
+  });
+}
+
+/** Tickers of the tradable list that are not HALAL in the main list (the two files disagree). */
+function tradableExtras(rows, tradableTickers) {
+  const halal = {};
+  rows.forEach((r) => {
+    if (r[1] === STATUS.HALAL) halal[r[0]] = true;
+  });
+  return tradableTickers.filter((t) => !halal[t]).sort();
+}
+
+/** "29.09.2026.txt", "29.09.2026 toza baza.csv", "2026-09-29 baza.csv" -> "29.09.2026", else null. */
+function extractFileDate(name) {
+  const s = String(name || '');
+  let d;
+  let mo;
+  let y;
+  let m = s.match(/(?:^|\D)(\d{1,2})[.\-\/](\d{1,2})[.\-\/](20\d{2})(?!\d)/);
+  if (m) {
+    d = +m[1]; mo = +m[2]; y = +m[3];
+  } else if ((m = s.match(/(?:^|\D)(20\d{2})[.\-\/](\d{1,2})[.\-\/](\d{1,2})(?!\d)/))) {
+    y = +m[1]; mo = +m[2]; d = +m[3];
+  } else {
+    return null;
+  }
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  return (d < 10 ? '0' : '') + d + '.' + (mo < 10 ? '0' : '') + mo + '.' + y;
+}
+
+/** Newest "2026-09-29 04:51" value of a Last_Updated / Date column of a CSV table -> "29.09.2026", or null. */
+function csvLatestDate(table) {
+  if (!table || table.length < 2) return null;
+  const col = table[0].map((h) => String(h).trim().toLowerCase()).findIndex((h) => /updated|date|sana/.test(h));
+  if (col < 0) return null;
+  let best = '';
+  for (let i = 1; i < table.length; i++) {
+    const m = String(table[i][col] || '').match(/^\s*(20\d{2})-(\d{2})-(\d{2})/);
+    if (m && m[0].trim() > best) best = m[0].trim();
+  }
+  return best ? extractFileDate(best.slice(0, 10)) : null;
 }
 
 /** Maps free-form sheet/CSV values ("Compliant", "Not Halal", "❌", "Doubtful") to STATUS. */

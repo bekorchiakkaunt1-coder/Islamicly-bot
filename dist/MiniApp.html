@@ -67,6 +67,7 @@
     .note { font-size: 13px; color: var(--muted); padding: 12px 4px 0; }
     .note a { color: var(--brand); }
     .empty { color: var(--muted); font-size: 14px; padding: 8px 4px; }
+    .row .tw { display: block; font-size: 13px; font-weight: 600; color: var(--warn); margin-top: 3px; }
     .error { color: var(--bad); font-size: 14px; padding: 8px 4px; }
   </style>
 </head>
@@ -145,6 +146,7 @@
         } else if (r.company) {
           info.appendChild(el('span', 'co', r.company));
         }
+        if (r.status === 'HALAL' && r.tradable === false) info.appendChild(el('span', 'tw', '⚠️ Savdo ro‘yxatida yo‘q'));
         row.appendChild(info);
         row.appendChild(el('span', 'badge', LABEL[r.status]));
         box.appendChild(row);
@@ -152,6 +154,11 @@
       if (data.results.some((r) => r.status === 'NOT_FOUND')) {
         box.appendChild(el('div', 'empty',
           'Ro‘yxatda yo‘q ticker nojoiz degani emas — islamicly.com’da alohida tekshiring.'));
+      }
+      if (data.results.some((r) => r.status === 'HALAL' && r.tradable === false)) {
+        box.appendChild(el('div', 'empty',
+          '⚠️ Islamicly bo‘yicha joiz, lekin savdo qilinadigan aksiyalar ro‘yxatiga kirmagan (Yahoo tekshiruvidan o‘tmagan). ' +
+          'Likvidlik yoki savdo imkoniyati cheklangan bo‘lishi mumkin. Sotib olishdan oldin o‘zingiz tekshiring.'));
       }
       const recent = data.results.map((r) => ({ ticker: r.ticker, status: r.status }))
         .concat(store.get().filter((x) => !data.results.some((r) => r.ticker === x.ticker)))

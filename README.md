@@ -10,6 +10,18 @@ Trade Desk Inc
 Baza — Islamicly aksiyalar sahifasining to‘liq nusxasi (`.txt`, Google Drive’da): ~8800 ticker,
 Compliant → **JOIZ**, Non Compliant → **NOJOIZ**. Ro‘yxatda umuman yo‘q ticker — "RO‘YXATDA YO‘Q"
 (bu nojoiz degani emas).
+
+Ikkinchi fayl — **savdo ro‘yxati** (`.csv`, tozalangan): faqat savdo qilsa bo‘ladigan va Yahoo’dan tekshirilgan
+joiz aksiyalar (~2000+). Joiz, lekin shu ro‘yxatda yo‘q ticker **baribir JOIZ** deb javob beriladi, ammo ogohlantirish qo‘shiladi:
+```
+✅ XYZ — JOIZ
+Company Inc
+
+⚠️ Islamicly bo‘yicha joiz, lekin savdo qilinadigan aksiyalar ro‘yxatiga kirmagan (Yahoo tekshiruvidan o‘tmagan).
+Likvidlik yoki savdo imkoniyati cheklangan bo‘lishi mumkin. Sotib olishdan oldin o‘zingiz tekshiring.
+```
+Bir nechta ticker yuborilsa, shunday tickerning yoniga ⚠️ qo‘yiladi va pastda bitta izoh chiqadi. Savdo ro‘yxati
+ulanmagan bo‘lsa ogohlantirish umuman chiqmaydi. Nojoiz va "ro‘yxatda yo‘q" javoblariga ta’sir qilmaydi.
 Chart, narx, signal va boshqa trading funksiyalari yo‘q.
 
 ## Input va javoblar
@@ -75,10 +87,10 @@ texnik xato — `⚠️ Vaqtinchalik xatolik…` (tafsilot faqat Apps Script Exe
 | `/start`, `/help` | hamma | Yo‘riqnoma + Mini App tugmasi |
 | `/check TTD` | hamma | Tekshirish |
 | `/id` | hamma | User ID va Chat ID (ADMIN_ID ni bilish uchun) |
-| `/reload` | admin | `CSV_FILE_ID` dagi faylni qayta o‘qish + oldingi ro‘yxatga nisbatan o‘zgarishlar |
+| `/reload` | admin | `CSV_FILE_ID` (+ `TRADABLE_FILE_ID`) dagi fayllarni qayta o‘qish + oldingi ro‘yxatga nisbatan o‘zgarishlar |
 | `/health` | admin | Bot, CSV fayl va baza holati |
 | `/stats` | admin | Joiz tickerlar, jami so‘rovlar, tekshirilgan tickerlar, foydalanuvchilar |
-| `/update` | admin | `/reload` + hammaga "✅ Ro‘yxat yangilandi" xabari |
+| `/update` | admin | `/reload` + hammaga "✅ Ro‘yxat yangilandi" xabari (ikki fayl sanasi mos bo‘lmasa xabar yuborilmaydi) |
 | `/broadcast matn` | admin | Hammaga xabar (avval sizga namuna keladi) |
 | `/cancel` | admin | Yuborishni to‘xtatish |
 | `.txt` / `.csv` fayl | admin | Drive’siz bazani almashtirish |
@@ -89,7 +101,7 @@ Qo‘shimcha: **Mini App** (ticker qidiruv, takliflar, oxirgi qidiruvlar) — xu
 
 ```
 Telegram ─webhook─> Apps Script doPost (?key=WEBHOOK_SECRET) ─> parseTickers ─> CacheService ─> sendMessage
-/reload ─> Drive fayl (CSV_FILE_ID) ─> Stocks varag‘i ─> CacheService (A, B, C… harflar bo‘yicha)
+/reload ─> Drive: TXT (CSV_FILE_ID) + CSV (TRADABLE_FILE_ID) ─> Stocks varag‘i ─> CacheService (A, B, C… harflar bo‘yicha)
 Mini App ─> doGet ─> MiniApp.html ─ google.script.run.checkText()
 ```
 
@@ -143,9 +155,10 @@ Project Settings → Script Properties:
 | Kalit | Qiymat |
 |---|---|
 | `BOT_TOKEN` | BotFather bergan token |
-| `CSV_FILE_ID` | Drive’dagi baza fayli (.txt yoki .csv) ID’si |
+| `CSV_FILE_ID` | Drive’dagi asosiy baza fayli — Islamicly sahifasi nusxasi (`.txt`) ID’si. ID o‘zgarmaydi, har hafta ichi almashadi |
+| `TRADABLE_FILE_ID` | Drive’dagi savdo ro‘yxati (tozalangan `.csv`) ID’si. Ixtiyoriy: yo‘q bo‘lsa ogohlantirish o‘chiq |
 | `ADMIN_ID` | Sizning raqamli Telegram ID’ingiz (bir nechta bo‘lsa vergul bilan) |
-| `DATABASE_DATE` | Baza sanasi, masalan `16.09.2026` |
+| `DATABASE_DATE` | Baza sanasi. Import paytida `CSV_FILE_ID` fayl nomidagi sanadan (`29.09.2026.txt`) o‘zi yoziladi; qo‘lda qiymat faqat zaxira |
 | `WEB_APP_URL` | 6-qadamdan keyin yoziladi |
 | `WEBHOOK_SECRET` | yozish shart emas — `setup()` 64 belgili kalit yaratadi |
 
@@ -167,16 +180,22 @@ Project Settings → Script Properties:
 > Kodni o‘zgartirgandan keyin: **Deploy → Manage deployments → Edit → Version: New version** (URL o‘zgarmaydi).
 
 ### Har hafta bazani yangilash
-1. Islamicly sahifasini yana nusxalab `.txt` qiling.
-2. Drive’dagi eski faylni o‘ng tugma → *Manage versions* → *Upload new version* bilan almashtiring
-   (ID o‘zgarmaydi, `CSV_FILE_ID` ga tegmaysiz). Yoki yangi fayl yuklab, ID’sini `CSV_FILE_ID` ga yozing.
-3. `DATABASE_DATE` ni yangi sanaga o‘zgartiring.
-4. Botga `/reload` — nimalar o‘zgarganini ko‘rasiz (joiz bo‘lgan / joizlikdan chiqqan tickerlar).
-   Hammaga xabar yuborish uchun `/update`.
+1. Islamicly sahifasini boshidan oxirigacha nusxalab `.txt` qiling (`Universe (N)` sarlavhasi bilan — bot to‘liqligini shu bilan tekshiradi).
+2. Tozalangan savdo ro‘yxatini `.csv` qiling.
+3. Drive’da ikkala eski faylni o‘ng tugma → *Manage versions* → *Upload new version* bilan almashtiring
+   (ID’lar o‘zgarmaydi, Script Properties ga tegmaysiz).
+4. **Ikkala fayl nomini ham bir xil yangi sanaga o‘zgartiring:** `06.10.2026.txt` va `06.10.2026 toza baza.csv`.
+   Bot sanani shu nomdan oladi va `DATABASE_DATE` ni o‘zi yozadi. (Versiya yuklaganda nom o‘zgarmaydi — o‘zingiz qayta nomlang.)
+5. Botga `/reload` — nimalar o‘zgarganini ko‘rasiz. Hammaga xabar yuborish uchun `/update`.
+   Ikki fayl sanasi mos bo‘lmasa, bot ogohlantiradi va `/update` hammaga xabar yubormaydi.
+   Admin hisobotida: savdo ro‘yxati soni, ⚠️ belgilanadigan joiz tickerlar soni va savdo ro‘yxatida bor, lekin asosiy ro‘yxatda joiz bo‘lmagan tickerlar.
+
+`.csv` faylni botga to‘g‘ridan-to‘g‘ri yubormang: Status ustuni yo‘q CSV asosiy baza bo‘la olmaydi (bot rad etadi).
 
 ## Test
 ```bash
 node tests/parser.test.js
+node tests/bot.test.js
 ```
 
 ## Eslatmalar

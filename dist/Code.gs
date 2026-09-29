@@ -162,9 +162,9 @@ function parseGroupMessage_(src) {
 }
 
 /**
- * Parsed CSV rows (first row = header) -> { rows: [[ticker, STATUS, company, sector]], skipped }.
+ * Parsed CSV rows (first row = header) -> { rows: [[ticker, STATUS, company, sector]], skipped, hasStatus }.
  * Required column: Ticker/Symbol. Optional: Status/Compliance, Company/Name, Sector.
- * Without a Status column the file is a halal list: every row is HALAL.
+ * Without a Status column the file is a halal list: every row is HALAL (hasStatus = false).
  * Returns null when no ticker column is found.
  */
 function parseStocksCsv(table) {
@@ -196,7 +196,62 @@ function parseStocksCsv(table) {
       rows.push(row);
     }
   }
-  return { rows: rows, skipped: skipped };
+  return { rows: rows, skipped: skipped, hasStatus: si >= 0 };
+}
+
+/* --------------------- Tradable list (cleaned CSV) and dates --------------------- */
+
+/**
+ * Adds the 5th column "tradable" to database rows [[ticker, STATUS, company, sector]]:
+ * 'Y' / 'N' for a HALAL ticker that is / is not in the tradable list, '' otherwise
+ * (not halal, or no tradable list at all -> nothing is known, so no warning is shown).
+ * `tradableSet` is { TICKER: true } or null.
+ */
+function applyTradable(rows, tradableSet) {
+  return rows.map((r) => {
+    const flag = tradableSet && r[1] === STATUS.HALAL ? (tradableSet[r[0]] ? 'Y' : 'N') : '';
+    return [r[0], r[1], r[2], r[3], flag];
+  });
+}
+
+/** Tickers of the tradable list that are not HALAL in the main list (the two files disagree). */
+function tradableExtras(rows, tradableTickers) {
+  const halal = {};
+  rows.forEach((r) => {
+    if (r[1] === STATUS.HALAL) halal[r[0]] = true;
+  });
+  return tradableTickers.filter((t) => !halal[t]).sort();
+}
+
+/** "29.09.2026.txt", "29.09.2026 toza baza.csv", "2026-09-29 baza.csv" -> "29.09.2026", else null. */
+function extractFileDate(name) {
+  const s = String(name || '');
+  let d;
+  let mo;
+  let y;
+  let m = s.match(/(?:^|\D)(\d{1,2})[.\-\/](\d{1,2})[.\-\/](20\d{2})(?!\d)/);
+  if (m) {
+    d = +m[1]; mo = +m[2]; y = +m[3];
+  } else if ((m = s.match(/(?:^|\D)(20\d{2})[.\-\/](\d{1,2})[.\-\/](\d{1,2})(?!\d)/))) {
+    y = +m[1]; mo = +m[2]; d = +m[3];
+  } else {
+    return null;
+  }
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  return (d < 10 ? '0' : '') + d + '.' + (mo < 10 ? '0' : '') + mo + '.' + y;
+}
+
+/** Newest "2026-09-29 04:51" value of a Last_Updated / Date column of a CSV table -> "29.09.2026", or null. */
+function csvLatestDate(table) {
+  if (!table || table.length < 2) return null;
+  const col = table[0].map((h) => String(h).trim().toLowerCase()).findIndex((h) => /updated|date|sana/.test(h));
+  if (col < 0) return null;
+  let best = '';
+  for (let i = 1; i < table.length; i++) {
+    const m = String(table[i][col] || '').match(/^\s*(20\d{2})-(\d{2})-(\d{2})/);
+    if (m && m[0].trim() > best) best = m[0].trim();
+  }
+  return best ? extractFileDate(best.slice(0, 10)) : null;
 }
 
 /** Maps free-form sheet/CSV values ("Compliant", "Not Halal", "❌", "Doubtful") to STATUS. */
@@ -279,12 +334,17 @@ function diffIndexes(oldMap, newMap) {
 /**
  * Settings. Secrets live in Script Properties (Project Settings → Script Properties):
  *   BOT_TOKEN       token from @BotFather                             (required)
- *   CSV_FILE_ID     Drive id of the database file: a copy of the Islamicly stock list
- *                   page (.txt) or a CSV (Ticker,Company,Sector[,Status])
+ *   CSV_FILE_ID     Drive id of the main database file: a copy of the Islamicly stock list
+ *                   page (.txt, Compliant + Non Compliant). The id never changes: every
+ *                   week the file's content (and name, "29.09.2026.txt") is replaced
+ *   TRADABLE_FILE_ID  Drive id of the cleaned CSV of halal stocks that can be traded
+ *                   (Ticker,Company,Sector,...). Optional: a halal ticker missing from it is
+ *                   still JOIZ but the answer carries a warning. Same date in the file name
  *   ADMIN_ID        admin Telegram user id (several: comma separated)
  *   WEBHOOK_SECRET  long random key, checked as ?key= on every update  (setup() generates it)
  *   WEB_APP_URL     Web App /exec URL
- *   DATABASE_DATE   date of the list shown to users, e.g. 16.09.2026
+ *   DATABASE_DATE   date of the list shown to users, e.g. 16.09.2026. Set automatically from the
+ *                   date in the CSV_FILE_ID file name on every import (manual value = fallback)
  *   SHEET_ID        database spreadsheet id                           (setup() creates one)
  *   BOT_USERNAME    bot username without @                             (setup() fills it)
  *   MENU_BUTTON_TEXT  text of the Mini App button in the chat (default: Open)
@@ -333,6 +393,12 @@ const TEXT = Object.freeze({
     'Bu uning nojoiz ekanini anglatmaydi — islamicly.com’da alohida tekshiring.',
   NOT_FOUND_NOTE_MANY:
     '⚠️ Ro‘yxatda yo‘q ticker nojoiz degani emas — islamicly.com’da alohida tekshiring.',
+  TRADE_WARN:
+    '⚠️ Islamicly bo‘yicha joiz, lekin savdo qilinadigan aksiyalar ro‘yxatiga kirmagan (Yahoo tekshiruvidan o‘tmagan). ' +
+    'Likvidlik yoki savdo imkoniyati cheklangan bo‘lishi mumkin. Sotib olishdan oldin o‘zingiz tekshiring.',
+  TRADE_WARN_MANY:
+    '⚠️ Joiz, lekin savdo qilinadigan aksiyalar ro‘yxatida yo‘q — savdo imkoniyati cheklangan bo‘lishi mumkin. ' +
+    'Sotib olishdan oldin o‘zingiz tekshiring.',
   CONFLICT_NOTE: 'Bu ticker ro‘yxatda ikki kompaniyada uchraydi. Sizga keraklisini kompaniya nomi bo‘yicha aniqlang.',
   RESULT_HEADER: '📋 NATIJA',
   NO_TICKER: '❌ Ticker topilmadi. Masalan: TTD, $TTD yoki /check TTD',
@@ -436,10 +502,14 @@ function sendMessage_(chatId, html, opts) {
 // ===== Data.gs =====
 
 /**
- * Stock database: Google Sheet "Stocks" (Ticker | Status | Company | Sector | UpdatedAt),
- * filled from a Drive file (CSV_FILE_ID): either a copy of the Islamicly stock list page
- * (.txt, Compliant + Non Compliant) or a CSV. A ticker missing from it is NOT_FOUND
- * ("RO‘YXATDA YO‘Q"); a ticker used by two companies with different statuses is CONFLICT.
+ * Stock database: Google Sheet "Stocks" (Ticker | Status | Company | Sector | UpdatedAt | Tradable),
+ * filled from the Drive file in CSV_FILE_ID: a copy of the Islamicly stock list page
+ * (.txt, Compliant + Non Compliant) or a CSV with a Status column. A ticker missing from it
+ * is NOT_FOUND ("RO‘YXATDA YO‘Q"); a ticker used by two companies with different statuses is CONFLICT.
+ *
+ * Tradable: the second Drive file (TRADABLE_FILE_ID) is the cleaned CSV of halal stocks that
+ * can actually be traded. A HALAL ticker that is not in it is still JOIZ, but the answer carries
+ * a warning (Tradable = N). Without that file nothing is flagged (Tradable empty).
  *
  * Hot path never touches the sheet: tickers are grouped by first letter and each group
  * is stored in CacheService as lines "TICKER<TAB>code<TAB>Company", so a lookup reads
@@ -477,7 +547,9 @@ function resolveEntry_(variants) {
   if (!variants || !variants.length) return { status: STATUS.NOT_FOUND, company: '', variants: [] };
   const statuses = variants.map((v) => v.status).filter((s, i, a) => a.indexOf(s) === i);
   if (statuses.length > 1) return { status: STATUS.CONFLICT, company: '', variants: variants };
-  return { status: variants[0].status, company: variants[0].company, variants: variants };
+  const one = { status: variants[0].status, company: variants[0].company, variants: variants };
+  if (variants[0].tradable !== undefined) one.tradable = variants[0].tradable;
+  return one;
 }
 
 function letterKey_(meta, letter) {
@@ -487,7 +559,7 @@ function letterKey_(meta, letter) {
 function packLetter_(map) {
   const lines = [];
   Object.keys(map).forEach((t) => {
-    map[t].forEach((v) => lines.push(t + '\t' + STATUS_CODE_[v.status] + '\t' + v.company));
+    map[t].forEach((v) => lines.push(t + '\t' + STATUS_CODE_[v.status] + '\t' + v.company + '\t' + tradableCode_(v.tradable)));
   });
   return lines.join('\n');
 }
@@ -497,10 +569,24 @@ function unpackLetter_(chunk) {
   if (chunk) {
     chunk.split('\n').forEach((line) => {
       const p = line.split('\t');
-      if (p.length >= 2) (map[p[0]] = map[p[0]] || []).push({ status: CODE_STATUS_[p[1]], company: p[2] || '' });
+      if (p.length < 2) return;
+      const v = { status: CODE_STATUS_[p[1]], company: p[2] || '' };
+      if (p[3] === '1') v.tradable = true;
+      else if (p[3] === '0') v.tradable = false;
+      (map[p[0]] = map[p[0]] || []).push(v);
     });
   }
   return map;
+}
+
+/** true -> '1', false -> '0', unknown -> '' (cache lines). */
+function tradableCode_(t) {
+  return t === true ? '1' : t === false ? '0' : '';
+}
+
+/** HALAL ticker that is not in the tradable list (false only when the list is known). */
+function notTradable_(r) {
+  return r.status === STATUS.HALAL && r.tradable === false;
 }
 
 /**
@@ -565,7 +651,9 @@ function readIndexFromSheet_() {
   const lastRow = sh.getLastRow();
   const letters = {};
   if (lastRow >= 2) {
-    sh.getRange(2, 1, lastRow - 1, 3).getValues().forEach((row) => {
+    // Sheets created before the Tradable column have only 5 columns.
+    const cols = Math.min(6, sh.getMaxColumns());
+    sh.getRange(2, 1, lastRow - 1, cols).getValues().forEach((row) => {
       const ticker = normalizeTicker(row[0]);
       const status = normalizeStatus(row[1]);
       if (!ticker || !status) return;
@@ -573,20 +661,27 @@ function readIndexFromSheet_() {
       const map = (letters[l] = letters[l] || {});
       const variants = (map[ticker] = map[ticker] || []);
       if (!variants.some((v) => v.status === status)) {
-        variants.push({ status, company: String(row[2] || '').replace(/[\t\n\r]+/g, ' ').trim() });
+        const v = { status, company: String(row[2] || '').replace(/[\t\n\r]+/g, ' ').trim() };
+        const flag = String(row[5] || '').trim().toUpperCase();
+        if (status === STATUS.HALAL && (flag === 'Y' || flag === 'N')) v.tradable = flag === 'Y';
+        variants.push(v);
       }
     });
   }
   const meta = {
     ver: Date.now().toString(36), letters: Object.keys(letters).sort(),
-    total: 0, halal: 0, notHalal: 0, doubtful: 0, conflict: 0, updatedAt: Date.now(),
+    total: 0, halal: 0, notHalal: 0, doubtful: 0, conflict: 0, tradable: 0, notTradable: 0, updatedAt: Date.now(),
   };
   meta.letters.forEach((l) => {
     Object.keys(letters[l]).forEach((t) => {
       meta.total++;
-      const s = resolveEntry_(letters[l][t]).status;
-      if (s === STATUS.HALAL) meta.halal++;
-      else if (s === STATUS.NOT_HALAL) meta.notHalal++;
+      const e = resolveEntry_(letters[l][t]);
+      const s = e.status;
+      if (s === STATUS.HALAL) {
+        meta.halal++;
+        if (e.tradable === true) meta.tradable++;
+        else if (e.tradable === false) meta.notTradable++;
+      } else if (s === STATUS.NOT_HALAL) meta.notHalal++;
       else if (s === STATUS.CONFLICT) meta.conflict++;
       else meta.doubtful++;
     });
@@ -633,23 +728,30 @@ function indexMeta_() {
 
 /* --------------------------------- Import --------------------------------- */
 
-/** Replaces the Stocks sheet with rows [[ticker, STATUS, company, sector], ...] and rebuilds the cache. */
+/**
+ * Replaces the Stocks sheet with rows [[ticker, STATUS, company, sector, 'Y'|'N'|''], ...]
+ * and rebuilds the cache.
+ */
 function replaceStocks_(rows) {
   const sh = getSheet_(SHEETS.STOCKS);
   const now = new Date();
-  const values = rows.map((r) => [r[0], STATUS_SHEET_TEXT[r[1]], r[2] || '', r[3] || '', now]);
-  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 5).clearContent();
-  if (values.length) sh.getRange(2, 1, values.length, 5).setValues(values);
+  const values = rows.map((r) => [r[0], STATUS_SHEET_TEXT[r[1]], r[2] || '', r[3] || '', now, r[4] || '']);
+  if (sh.getMaxColumns() < 6) sh.insertColumnsAfter(sh.getMaxColumns(), 6 - sh.getMaxColumns());
+  sh.getRange(1, 6).setValue('Tradable').setFontWeight('bold');
+  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 6).clearContent();
+  if (values.length) sh.getRange(2, 1, values.length, 6).setValues(values);
   SpreadsheetApp.flush();
   return rebuildCache();
 }
 
 /**
- * File text (Islamicly page copy or CSV) -> Stocks sheet + cache.
- * Returns { meta, skipped, diff }. Throws a readable (Uzbek) message on bad input;
+ * File text (Islamicly page copy or CSV with a Status column) -> Stocks sheet + cache.
+ * `tradable` is the result of loadTradable_() (or null: no tradable list, nothing gets flagged).
+ * Returns { meta, skipped, diff, extras }; extras = tickers that are in the tradable list but
+ * not halal in this file. Throws a readable (Uzbek) message on bad input;
  * the old database stays untouched in that case.
  */
-function importDatabaseText_(text) {
+function importDatabaseText_(text, tradable) {
   const clean = String(text || '').replace(/^﻿/, '');
   let rows;
   let skipped;
@@ -667,15 +769,55 @@ function importDatabaseText_(text) {
     const delimiter = firstLine.indexOf(';') > -1 && firstLine.indexOf(',') === -1 ? ';' : ',';
     const parsed = parseStocksCsv(Utilities.parseCsv(clean, delimiter));
     if (!parsed) throw new Error('Fayl formati tanilmadi: Islamicly sahifasi nusxasi yoki Ticker ustunli CSV kerak.');
+    if (!parsed.hasStatus) {
+      // A halal-only list as the main database would turn every nojoiz ticker into "RO‘YXATDA YO‘Q".
+      throw new Error('Bu fayl faqat joiz tickerlar ro‘yxati (Status ustuni yo‘q), asosiy baza bo‘la olmaydi. ' +
+        'Asosiy baza — Islamicly sahifasi nusxasi (.txt). Bunday CSV TRADABLE_FILE_ID ga qo‘yiladi.');
+    }
     rows = parsed.rows;
     skipped = parsed.skipped;
   }
   if (!rows.length) throw new Error('Faylda birorta ham to‘g‘ri yozuv yo‘q.');
 
+  const extras = tradable ? tradableExtras(rows, tradable.tickers) : [];
+  rows = applyTradable(rows, tradable ? tradable.set : null);
+
   const before = statusMap_(readIndexFromSheet_());
   const meta = replaceStocks_(rows);
   const after = statusMap_(rebuildIndex_(false));
-  return { meta, skipped, diff: Object.keys(before).length ? diffIndexes(before, after) : null };
+  return { meta, skipped, extras, diff: Object.keys(before).length ? diffIndexes(before, after) : null };
+}
+
+/**
+ * The cleaned CSV of tradable halal stocks (TRADABLE_FILE_ID), or null when not configured.
+ * Returns { set: { TICKER: true }, tickers, count, name, date }. Throws a readable message
+ * when the file is configured but unusable (the database is then left as it was).
+ */
+function loadTradable_() {
+  const id = cfg_('TRADABLE_FILE_ID');
+  if (!id) return null;
+  let file;
+  try {
+    file = DriveApp.getFileById(id.trim());
+  } catch (err) {
+    console.warn('TRADABLE_FILE_ID: ' + err);
+    throw new Error('Savdo ro‘yxati fayli topilmadi (TRADABLE_FILE_ID).');
+  }
+  if (file.getMimeType() === MimeType.GOOGLE_DOCS || file.getMimeType() === MimeType.GOOGLE_SHEETS) {
+    throw new Error('Savdo ro‘yxati Google Sheets’ga aylantirilgan. Oddiy .csv sifatida yuklang.');
+  }
+  const text = file.getBlob().getDataAsString('UTF-8').replace(/^﻿/, '');
+  const firstLine = text.split(/\r?\n/, 1)[0];
+  const table = Utilities.parseCsv(text, firstLine.indexOf(';') > -1 && firstLine.indexOf(',') === -1 ? ';' : ',');
+  const parsed = parseStocksCsv(table);
+  if (!parsed) throw new Error('Savdo ro‘yxati o‘qilmadi: CSV da Ticker ustuni yo‘q.');
+  // A Status column, if any, is honoured: only halal rows are tradable.
+  const tickers = parsed.rows.filter((r) => r[1] === STATUS.HALAL).map((r) => r[0]);
+  if (!tickers.length) throw new Error('Savdo ro‘yxati bo‘sh: CSV da birorta ham to‘g‘ri ticker yo‘q.');
+  const set = {};
+  tickers.forEach((t) => (set[t] = true));
+  const name = file.getName();
+  return { set, tickers, count: tickers.length, name, date: extractFileDate(name) || csvLatestDate(table) };
 }
 
 /** Imports the Drive file whose id is in CSV_FILE_ID. Run from the editor or via /reload, /update. */
@@ -686,11 +828,31 @@ function importFromDrive() {
   if (file.getMimeType() === MimeType.GOOGLE_DOCS || file.getMimeType() === MimeType.GOOGLE_SHEETS) {
     throw new Error('Fayl Google Docs/Sheets’ga aylantirilgan. Oddiy .txt yoki .csv sifatida yuklang.');
   }
-  const result = importDatabaseText_(file.getBlob().getDataAsString('UTF-8'));
+  const tradable = loadTradable_();
+  const result = importDatabaseText_(file.getBlob().getDataAsString('UTF-8'), tradable);
   result.fileName = file.getName();
+  applyDatabaseDate_(result, extractFileDate(result.fileName), tradable);
   const m = result.meta;
   console.log(`${result.fileName}: ${m.halal} joiz, ${m.notHalal} nojoiz, ${m.conflict} ikki xil, ${result.skipped} o‘tkazildi`);
+  if (tradable) {
+    console.log(`${tradable.name}: ${tradable.count} savdo ro‘yxatida; joiz, lekin ro‘yxatda yo‘q: ${m.notTradable}; ` +
+      `CSV da bor, TXT da joiz emas: ${result.extras.length}`);
+  }
+  console.log(`Sana: ${result.dates.txt || '—'} (TXT), ${result.dates.csv || '—'} (CSV)${result.dates.mismatch ? ' — MOS EMAS' : ''}`);
   return result;
+}
+
+/**
+ * The date users see comes from the file names ("29.09.2026.txt"): DATABASE_DATE is set to it.
+ * result.dates.mismatch is true when the two files carry different dates (one of them was
+ * not updated) — /update then does not notify the users.
+ * Without a date in the TXT name the DATABASE_DATE property (or the import date) is used as before.
+ */
+function applyDatabaseDate_(result, txtDate, tradable) {
+  const csvDate = tradable ? tradable.date : null;
+  if (txtDate) setCfg_('DATABASE_DATE', txtDate);
+  result.dates = { txt: txtDate, csv: csvDate, mismatch: !!(txtDate && csvDate && txtDate !== csvDate) };
+  result.tradable = tradable ? { name: tradable.name, count: tradable.count } : null;
 }
 
 /* ---------- Functions called from the Mini App via google.script.run ---------- */
@@ -809,6 +971,8 @@ function answerParsed_(msg, parsed) {
  *   ✅ TTD — JOIZ            ⚠️ XYZ — RO‘YXATDA YO‘Q          ⚠️ DOW — 2 XIL KOMPANIYA
  *   Trade Desk Inc           (explanation)                    ✅ Dow Chemical Co — JOIZ ...
  * Several: "📋 NATIJA" + "✅ TTD — JOIZ · Trade Desk Inc" per line.
+ * A JOIZ ticker that is not in the tradable list keeps its JOIZ answer and gets TEXT.TRADE_WARN
+ * (one ticker) or a ⚠️ after the answer plus one TEXT.TRADE_WARN_MANY note (several).
  */
 function formatResults_(results) {
   const head = (r) => `${STATUS_ICON[r.status]} ${escapeHtml_(r.ticker)} — ${STATUS_WORD[r.status]}`;
@@ -821,16 +985,21 @@ function formatResults_(results) {
     if (r.status === STATUS.CONFLICT) {
       return [head(r)].concat(variantLines(r, '')).join('\n') + '\n\n' + TEXT.CONFLICT_NOTE;
     }
-    return r.company ? head(r) + '\n' + escapeHtml_(r.company) : head(r);
+    const one = r.company ? head(r) + '\n' + escapeHtml_(r.company) : head(r);
+    return notTradable_(r) ? one + '\n\n' + TEXT.TRADE_WARN : one;
   }
 
   const lines = [];
   results.forEach((r) => {
     if (r.status === STATUS.CONFLICT) lines.push.apply(lines, [head(r)].concat(variantLines(r, '    ')));
-    else lines.push(r.company ? `${head(r)} · ${escapeHtml_(r.company)}` : head(r));
+    else {
+      const h = notTradable_(r) ? head(r) + ' ⚠️' : head(r);
+      lines.push(r.company ? `${h} · ${escapeHtml_(r.company)}` : h);
+    }
   });
   let html = TEXT.RESULT_HEADER + '\n\n' + lines.join('\n');
   if (results.some((r) => r.status === STATUS.NOT_FOUND)) html += '\n\n' + TEXT.NOT_FOUND_NOTE_MANY;
+  if (results.some(notTradable_)) html += '\n\n' + TEXT.TRADE_WARN_MANY;
   return html;
 }
 
@@ -930,11 +1099,12 @@ function rememberChat_(chat, from) {
 
 /**
  * Admin-only features (ADMIN_ID):
- *   /reload             import the file from CSV_FILE_ID (if set), rebuild the cache,
- *                       report what changed since the previous list
- *   /health             bot, database file and database status
+ *   /reload             import the files from CSV_FILE_ID (+ TRADABLE_FILE_ID), rebuild the
+ *                       cache, report what changed since the previous list
+ *   /health             bot, database files and database status
  *   /stats              database size, request counters, users
  *   /update             /reload + send the "Ro‘yxat yangilandi" notice to everyone
+ *                       (not when the two files carry different dates)
  *   /broadcast <text>   send a message (HTML allowed) to all users and groups
  *   /cancel             stop a running broadcast
  *   send a .txt/.csv    replace the database without Drive
@@ -956,8 +1126,17 @@ function handleAdminCommand_(command, args, msg) {
         return;
       }
       // The change report is for the admin only; /update broadcasts just the summary.
-      sendMessage_(chatId, TEXT.DB_UPDATED(result.meta) + formatDiff_(result), { replyTo });
-      if (command === 'update') startBroadcast_(TEXT.DB_UPDATED(result.meta), chatId, replyTo);
+      sendMessage_(chatId, TEXT.DB_UPDATED(result.meta) + formatSources_(result) + formatDiff_(result), { replyTo });
+      if (command === 'update') {
+        if (result.dates && result.dates.mismatch) {
+          sendMessage_(chatId,
+            '⏸ Hammaga xabar yuborilmadi: fayllar sanasi mos emas. Eskirgan faylni yangilang ' +
+            '(ID o‘zgarmaydi, nomidagi sana ham yangilansin) va /update ni qayta yuboring.',
+            { replyTo });
+        } else {
+          startBroadcast_(TEXT.DB_UPDATED(result.meta), chatId, replyTo);
+        }
+      }
       return;
     }
     case 'health': {
@@ -965,7 +1144,11 @@ function handleAdminCommand_(command, args, msg) {
       sendMessage_(chatId,
         '✅ Bot ishlayapti\n' +
         csvFileStatus_() + '\n' +
+        tradableFileStatus_() + '\n' +
         `📊 Joiz tickerlar: ${meta.halal} · Nojoiz: ${meta.notHalal}\n` +
+        (meta.tradable || meta.notTradable
+          ? `📈 Savdo ro‘yxatida: ${meta.tradable} · Joiz, lekin ro‘yxatda yo‘q (⚠️): ${meta.notTradable}\n`
+          : '') +
         `📅 Baza: ${databaseDate_(meta)}`,
         { replyTo });
       return;
@@ -977,6 +1160,7 @@ function handleAdminCommand_(command, args, msg) {
       sendMessage_(chatId,
         '📊 Bot statistikasi\n\n' +
         `Joiz tickerlar: ${meta.halal}\n` +
+        (meta.tradable || meta.notTradable ? `  shundan savdo ro‘yxatida: ${meta.tradable}\n` : '') +
         `Nojoiz tickerlar: ${meta.notHalal}\n` +
         (meta.conflict ? `2 xil kompaniyali: ${meta.conflict}\n` : '') +
         `Jami so‘rovlar: ${stats.requests}\n` +
@@ -1001,9 +1185,34 @@ function handleAdminCommand_(command, args, msg) {
   }
 }
 
-/** Drive file when CSV_FILE_ID is set, otherwise just the Stocks sheet. Returns { meta, skipped, diff }. */
+/** Drive files when CSV_FILE_ID is set, otherwise just the Stocks sheet. Returns { meta, skipped, diff, ... }. */
 function reloadDatabase_() {
   return cfg_('CSV_FILE_ID') ? importFromDrive() : { meta: rebuildCache(), skipped: 0, diff: null };
+}
+
+/** Dates of the two files, the tradable list and how the two files agree (admin only). */
+function formatSources_(result) {
+  let out = '';
+  const d = result.dates || {};
+  if (result.tradable) {
+    out += `\n📈 Savdo ro‘yxati: ${result.tradable.count} ta` +
+      ` · ⚠️ joiz, lekin ro‘yxatda yo‘q: ${result.meta.notTradable}`;
+  } else {
+    out += '\nℹ️ TRADABLE_FILE_ID yo‘q — savdo ogohlantirishi o‘chiq';
+  }
+  if (d.mismatch) {
+    out += `\n❗ Sanalar mos emas: asosiy fayl ${d.txt}, savdo ro‘yxati ${d.csv}`;
+  } else if (d.txt && d.csv) {
+    out += `\n📅 Ikkala fayl sanasi bir xil: ${d.txt}`;
+  } else if (result.tradable && !d.csv) {
+    out += '\n⚠️ Savdo ro‘yxati sanasi aniqlanmadi (fayl nomida sana yo‘q)';
+  }
+  const extras = result.extras || [];
+  if (extras.length) {
+    out += `\n❗ Savdo ro‘yxatida bor, lekin asosiy ro‘yxatda joiz emas: ${extras.length}` +
+      ': ' + extras.slice(0, 10).join(', ') + (extras.length > 10 ? ` … (+${extras.length - 10})` : '');
+  }
+  return out;
 }
 
 /** "🔄 O‘zgarishlar" block for the admin, with up to 10 tickers per group. */
@@ -1031,6 +1240,18 @@ function csvFileStatus_() {
   } catch (err) {
     console.warn('CSV file check failed: ' + err);
     return '❌ Baza fayli topilmadi';
+  }
+}
+
+function tradableFileStatus_() {
+  const id = cfg_('TRADABLE_FILE_ID');
+  if (!id) return 'ℹ️ Savdo ro‘yxati ulanmagan (TRADABLE_FILE_ID)';
+  try {
+    DriveApp.getFileById(id.trim()).getName();
+    return '📈 Savdo ro‘yxati fayli mavjud';
+  } catch (err) {
+    console.warn('Tradable file check failed: ' + err);
+    return '❌ Savdo ro‘yxati fayli topilmadi';
   }
 }
 
@@ -1066,13 +1287,15 @@ function importCsvDocument_(msg) {
 
   let result;
   try {
-    result = importDatabaseText_(UrlFetchApp.fetch(url).getBlob().getDataAsString('UTF-8'));
+    const tradable = loadTradable_();
+    result = importDatabaseText_(UrlFetchApp.fetch(url).getBlob().getDataAsString('UTF-8'), tradable);
+    applyDatabaseDate_(result, extractFileDate(doc.file_name), tradable);
   } catch (err) {
     sendMessage_(chatId, '❗ ' + escapeHtml_(err.message || err), { replyTo });
     return;
   }
   sendMessage_(chatId,
-    TEXT.DB_UPDATED(result.meta) + formatDiff_(result) +
+    TEXT.DB_UPDATED(result.meta) + formatSources_(result) + formatDiff_(result) +
     (cfg_('CSV_FILE_ID') ? '\n\n⚠️ Diqqat: /reload va /update CSV_FILE_ID’dagi Drive faylini qayta yuklaydi.' : ''),
     { replyTo });
 }
@@ -1271,7 +1494,7 @@ function isDuplicate_(updateId) {
  *   3. setupWebhook()    — points Telegram to the Web App (getWebhookInfo / deleteWebhook)
  *   4. setBotUi()        — command list + Mini App menu button
  *   5. installTriggers() — refreshes the cache every 4 hours
- *   6. importFromDrive() — loads the CSV from CSV_FILE_ID (later: /update in the bot)
+ *   6. importFromDrive() — loads the database from CSV_FILE_ID (+ TRADABLE_FILE_ID); later: /update in the bot
  * All of them are safe to run again.
  */
 
@@ -1285,7 +1508,7 @@ function setup() {
 
   const ss = openDb_();
   if (ss.getName() !== DB_SHEET_NAME) ss.rename(DB_SHEET_NAME);
-  ensureSheet_(ss, SHEETS.STOCKS, ['Ticker', 'Status', 'Company', 'Sector', 'UpdatedAt']);
+  ensureSheet_(ss, SHEETS.STOCKS, ['Ticker', 'Status', 'Company', 'Sector', 'UpdatedAt', 'Tradable']);
   ensureSheet_(ss, SHEETS.USERS, ['ChatId', 'Type', 'Username', 'Name', 'FirstSeen', 'LastSeen', 'Status']);
   const sheet1 = ss.getSheetByName('Sheet1') || ss.getSheetByName('Лист1');
   if (sheet1 && ss.getSheets().length > 2 && sheet1.getLastRow() === 0) ss.deleteSheet(sheet1);

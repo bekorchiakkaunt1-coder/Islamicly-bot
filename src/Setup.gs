@@ -5,7 +5,7 @@
  *   3. setupWebhook()    — points Telegram to the Web App (getWebhookInfo / deleteWebhook)
  *   4. setBotUi()        — command list + Mini App menu button
  *   5. installTriggers() — refreshes the cache every 4 hours
- *   6. importFromDrive() — loads the CSV from CSV_FILE_ID (later: /update in the bot)
+ *   6. importFromDrive() — loads the database from CSV_FILE_ID (+ TRADABLE_FILE_ID); later: /update in the bot
  * All of them are safe to run again.
  */
 
@@ -19,7 +19,7 @@ function setup() {
 
   const ss = openDb_();
   if (ss.getName() !== DB_SHEET_NAME) ss.rename(DB_SHEET_NAME);
-  ensureSheet_(ss, SHEETS.STOCKS, ['Ticker', 'Status', 'Company', 'Sector', 'UpdatedAt']);
+  ensureSheet_(ss, SHEETS.STOCKS, ['Ticker', 'Status', 'Company', 'Sector', 'UpdatedAt', 'Tradable']);
   ensureSheet_(ss, SHEETS.USERS, ['ChatId', 'Type', 'Username', 'Name', 'FirstSeen', 'LastSeen', 'Status']);
   const sheet1 = ss.getSheetByName('Sheet1') || ss.getSheetByName('Лист1');
   if (sheet1 && ss.getSheets().length > 2 && sheet1.getLastRow() === 0) ss.deleteSheet(sheet1);

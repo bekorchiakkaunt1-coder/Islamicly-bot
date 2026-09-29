@@ -1,10 +1,11 @@
 /**
  * Admin-only features (ADMIN_ID):
- *   /reload             import the file from CSV_FILE_ID (if set), rebuild the cache,
- *                       report what changed since the previous list
- *   /health             bot, database file and database status
+ *   /reload             import the files from CSV_FILE_ID (+ TRADABLE_FILE_ID), rebuild the
+ *                       cache, report what changed since the previous list
+ *   /health             bot, database files and database status
  *   /stats              database size, request counters, users
  *   /update             /reload + send the "Ro‘yxat yangilandi" notice to everyone
+ *                       (not when the two files carry different dates)
  *   /broadcast <text>   send a message (HTML allowed) to all users and groups
  *   /cancel             stop a running broadcast
  *   send a .txt/.csv    replace the database without Drive
@@ -26,8 +27,17 @@ function handleAdminCommand_(command, args, msg) {
         return;
       }
       // The change report is for the admin only; /update broadcasts just the summary.
-      sendMessage_(chatId, TEXT.DB_UPDATED(result.meta) + formatDiff_(result), { replyTo });
-      if (command === 'update') startBroadcast_(TEXT.DB_UPDATED(result.meta), chatId, replyTo);
+      sendMessage_(chatId, TEXT.DB_UPDATED(result.meta) + formatSources_(result) + formatDiff_(result), { replyTo });
+      if (command === 'update') {
+        if (result.dates && result.dates.mismatch) {
+          sendMessage_(chatId,
+            '⏸ Hammaga xabar yuborilmadi: fayllar sanasi mos emas. Eskirgan faylni yangilang ' +
+            '(ID o‘zgarmaydi, nomidagi sana ham yangilansin) va /update ni qayta yuboring.',
+            { replyTo });
+        } else {
+          startBroadcast_(TEXT.DB_UPDATED(result.meta), chatId, replyTo);
+        }
+      }
       return;
     }
     case 'health': {
@@ -35,7 +45,11 @@ function handleAdminCommand_(command, args, msg) {
       sendMessage_(chatId,
         '✅ Bot ishlayapti\n' +
         csvFileStatus_() + '\n' +
+        tradableFileStatus_() + '\n' +
         `📊 Joiz tickerlar: ${meta.halal} · Nojoiz: ${meta.notHalal}\n` +
+        (meta.tradable || meta.notTradable
+          ? `📈 Savdo ro‘yxatida: ${meta.tradable} · Joiz, lekin ro‘yxatda yo‘q (⚠️): ${meta.notTradable}\n`
+          : '') +
         `📅 Baza: ${databaseDate_(meta)}`,
         { replyTo });
       return;
@@ -47,6 +61,7 @@ function handleAdminCommand_(command, args, msg) {
       sendMessage_(chatId,
         '📊 Bot statistikasi\n\n' +
         `Joiz tickerlar: ${meta.halal}\n` +
+        (meta.tradable || meta.notTradable ? `  shundan savdo ro‘yxatida: ${meta.tradable}\n` : '') +
         `Nojoiz tickerlar: ${meta.notHalal}\n` +
         (meta.conflict ? `2 xil kompaniyali: ${meta.conflict}\n` : '') +
         `Jami so‘rovlar: ${stats.requests}\n` +
@@ -71,9 +86,34 @@ function handleAdminCommand_(command, args, msg) {
   }
 }
 
-/** Drive file when CSV_FILE_ID is set, otherwise just the Stocks sheet. Returns { meta, skipped, diff }. */
+/** Drive files when CSV_FILE_ID is set, otherwise just the Stocks sheet. Returns { meta, skipped, diff, ... }. */
 function reloadDatabase_() {
   return cfg_('CSV_FILE_ID') ? importFromDrive() : { meta: rebuildCache(), skipped: 0, diff: null };
+}
+
+/** Dates of the two files, the tradable list and how the two files agree (admin only). */
+function formatSources_(result) {
+  let out = '';
+  const d = result.dates || {};
+  if (result.tradable) {
+    out += `\n📈 Savdo ro‘yxati: ${result.tradable.count} ta` +
+      ` · ⚠️ joiz, lekin ro‘yxatda yo‘q: ${result.meta.notTradable}`;
+  } else {
+    out += '\nℹ️ TRADABLE_FILE_ID yo‘q — savdo ogohlantirishi o‘chiq';
+  }
+  if (d.mismatch) {
+    out += `\n❗ Sanalar mos emas: asosiy fayl ${d.txt}, savdo ro‘yxati ${d.csv}`;
+  } else if (d.txt && d.csv) {
+    out += `\n📅 Ikkala fayl sanasi bir xil: ${d.txt}`;
+  } else if (result.tradable && !d.csv) {
+    out += '\n⚠️ Savdo ro‘yxati sanasi aniqlanmadi (fayl nomida sana yo‘q)';
+  }
+  const extras = result.extras || [];
+  if (extras.length) {
+    out += `\n❗ Savdo ro‘yxatida bor, lekin asosiy ro‘yxatda joiz emas: ${extras.length}` +
+      ': ' + extras.slice(0, 10).join(', ') + (extras.length > 10 ? ` … (+${extras.length - 10})` : '');
+  }
+  return out;
 }
 
 /** "🔄 O‘zgarishlar" block for the admin, with up to 10 tickers per group. */
@@ -101,6 +141,18 @@ function csvFileStatus_() {
   } catch (err) {
     console.warn('CSV file check failed: ' + err);
     return '❌ Baza fayli topilmadi';
+  }
+}
+
+function tradableFileStatus_() {
+  const id = cfg_('TRADABLE_FILE_ID');
+  if (!id) return 'ℹ️ Savdo ro‘yxati ulanmagan (TRADABLE_FILE_ID)';
+  try {
+    DriveApp.getFileById(id.trim()).getName();
+    return '📈 Savdo ro‘yxati fayli mavjud';
+  } catch (err) {
+    console.warn('Tradable file check failed: ' + err);
+    return '❌ Savdo ro‘yxati fayli topilmadi';
   }
 }
 
@@ -136,13 +188,15 @@ function importCsvDocument_(msg) {
 
   let result;
   try {
-    result = importDatabaseText_(UrlFetchApp.fetch(url).getBlob().getDataAsString('UTF-8'));
+    const tradable = loadTradable_();
+    result = importDatabaseText_(UrlFetchApp.fetch(url).getBlob().getDataAsString('UTF-8'), tradable);
+    applyDatabaseDate_(result, extractFileDate(doc.file_name), tradable);
   } catch (err) {
     sendMessage_(chatId, '❗ ' + escapeHtml_(err.message || err), { replyTo });
     return;
   }
   sendMessage_(chatId,
-    TEXT.DB_UPDATED(result.meta) + formatDiff_(result) +
+    TEXT.DB_UPDATED(result.meta) + formatSources_(result) + formatDiff_(result) +
     (cfg_('CSV_FILE_ID') ? '\n\n⚠️ Diqqat: /reload va /update CSV_FILE_ID’dagi Drive faylini qayta yuklaydi.' : ''),
     { replyTo });
 }

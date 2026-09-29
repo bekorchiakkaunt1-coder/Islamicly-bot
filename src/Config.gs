@@ -1,12 +1,17 @@
 /**
  * Settings. Secrets live in Script Properties (Project Settings → Script Properties):
  *   BOT_TOKEN       token from @BotFather                             (required)
- *   CSV_FILE_ID     Drive id of the database file: a copy of the Islamicly stock list
- *                   page (.txt) or a CSV (Ticker,Company,Sector[,Status])
+ *   CSV_FILE_ID     Drive id of the main database file: a copy of the Islamicly stock list
+ *                   page (.txt, Compliant + Non Compliant). The id never changes: every
+ *                   week the file's content (and name, "29.09.2026.txt") is replaced
+ *   TRADABLE_FILE_ID  Drive id of the cleaned CSV of halal stocks that can be traded
+ *                   (Ticker,Company,Sector,...). Optional: a halal ticker missing from it is
+ *                   still JOIZ but the answer carries a warning. Same date in the file name
  *   ADMIN_ID        admin Telegram user id (several: comma separated)
  *   WEBHOOK_SECRET  long random key, checked as ?key= on every update  (setup() generates it)
  *   WEB_APP_URL     Web App /exec URL
- *   DATABASE_DATE   date of the list shown to users, e.g. 16.09.2026
+ *   DATABASE_DATE   date of the list shown to users, e.g. 16.09.2026. Set automatically from the
+ *                   date in the CSV_FILE_ID file name on every import (manual value = fallback)
  *   SHEET_ID        database spreadsheet id                           (setup() creates one)
  *   BOT_USERNAME    bot username without @                             (setup() fills it)
  *   MENU_BUTTON_TEXT  text of the Mini App button in the chat (default: Open)
@@ -55,6 +60,12 @@ const TEXT = Object.freeze({
     'Bu uning nojoiz ekanini anglatmaydi — islamicly.com’da alohida tekshiring.',
   NOT_FOUND_NOTE_MANY:
     '⚠️ Ro‘yxatda yo‘q ticker nojoiz degani emas — islamicly.com’da alohida tekshiring.',
+  TRADE_WARN:
+    '⚠️ Islamicly bo‘yicha joiz, lekin savdo qilinadigan aksiyalar ro‘yxatiga kirmagan (Yahoo tekshiruvidan o‘tmagan). ' +
+    'Likvidlik yoki savdo imkoniyati cheklangan bo‘lishi mumkin. Sotib olishdan oldin o‘zingiz tekshiring.',
+  TRADE_WARN_MANY:
+    '⚠️ Joiz, lekin savdo qilinadigan aksiyalar ro‘yxatida yo‘q — savdo imkoniyati cheklangan bo‘lishi mumkin. ' +
+    'Sotib olishdan oldin o‘zingiz tekshiring.',
   CONFLICT_NOTE: 'Bu ticker ro‘yxatda ikki kompaniyada uchraydi. Sizga keraklisini kompaniya nomi bo‘yicha aniqlang.',
   RESULT_HEADER: '📋 NATIJA',
   NO_TICKER: '❌ Ticker topilmadi. Masalan: TTD, $TTD yoki /check TTD',

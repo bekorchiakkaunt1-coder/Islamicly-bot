@@ -86,6 +86,8 @@ function answerParsed_(msg, parsed) {
  *   ✅ TTD — JOIZ            ⚠️ XYZ — RO‘YXATDA YO‘Q          ⚠️ DOW — 2 XIL KOMPANIYA
  *   Trade Desk Inc           (explanation)                    ✅ Dow Chemical Co — JOIZ ...
  * Several: "📋 NATIJA" + "✅ TTD — JOIZ · Trade Desk Inc" per line.
+ * A JOIZ ticker that is not in the tradable list keeps its JOIZ answer and gets TEXT.TRADE_WARN
+ * (one ticker) or a ⚠️ after the answer plus one TEXT.TRADE_WARN_MANY note (several).
  */
 function formatResults_(results) {
   const head = (r) => `${STATUS_ICON[r.status]} ${escapeHtml_(r.ticker)} — ${STATUS_WORD[r.status]}`;
@@ -98,16 +100,21 @@ function formatResults_(results) {
     if (r.status === STATUS.CONFLICT) {
       return [head(r)].concat(variantLines(r, '')).join('\n') + '\n\n' + TEXT.CONFLICT_NOTE;
     }
-    return r.company ? head(r) + '\n' + escapeHtml_(r.company) : head(r);
+    const one = r.company ? head(r) + '\n' + escapeHtml_(r.company) : head(r);
+    return notTradable_(r) ? one + '\n\n' + TEXT.TRADE_WARN : one;
   }
 
   const lines = [];
   results.forEach((r) => {
     if (r.status === STATUS.CONFLICT) lines.push.apply(lines, [head(r)].concat(variantLines(r, '    ')));
-    else lines.push(r.company ? `${head(r)} · ${escapeHtml_(r.company)}` : head(r));
+    else {
+      const h = notTradable_(r) ? head(r) + ' ⚠️' : head(r);
+      lines.push(r.company ? `${h} · ${escapeHtml_(r.company)}` : h);
+    }
   });
   let html = TEXT.RESULT_HEADER + '\n\n' + lines.join('\n');
   if (results.some((r) => r.status === STATUS.NOT_FOUND)) html += '\n\n' + TEXT.NOT_FOUND_NOTE_MANY;
+  if (results.some(notTradable_)) html += '\n\n' + TEXT.TRADE_WARN_MANY;
   return html;
 }
 
