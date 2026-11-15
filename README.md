@@ -173,7 +173,7 @@ Project Settings → Script Properties:
 1. **Deploy → New deployment → Web app**: *Execute as: Me*, *Who has access: Anyone*.
 2. `…/exec` URL’ni `WEB_APP_URL` ga yozing.
 3. `setupWebhook` → Run, keyin `getWebhookInfo` — xato bo‘lmasligi kerak (kalit logda `***` bo‘lib ko‘rinadi).
-4. `setBotUi` (buyruqlar ro‘yxati + Mini App tugmasi), `installTriggers` (kesh har 4 soatda).
+4. `setBotUi` (buyruqlar ro‘yxati + Mini App tugmasi), `installTriggers` (kesh har 4 soatda + webhook nazoratchisi har 15 daqiqada).
 5. Telegram’da: `/start`, `TTD`, `JPM`, `DOW`, `XYZQ`, `TTD, AAPL, MSFT`; guruhda `$TTD` va oddiy xabar (bot jim turishi kerak).
 
 > `doPost` ni editordan qo‘lda ishga tushirmang — u faqat Telegram uchun.
@@ -196,6 +196,7 @@ Project Settings → Script Properties:
 ```bash
 node tests/parser.test.js
 node tests/bot.test.js
+node tests/watchdog.test.js
 ```
 
 ## Eslatmalar
@@ -205,3 +206,14 @@ node tests/bot.test.js
 - Chat ichidagi Mini App tugmasi matni: `MENU_BUTTON_TEXT` (standart `Open`), o‘zgartirgandan keyin `setBotUi` ni ishga tushiring.
 - Apps Script header o‘qiy olmaydi, shuning uchun webhook kaliti URL’da (`?key=`) tekshiriladi.
 - Mini App Google iframe ichida ochiladi, shuning uchun Telegram mavzusi o‘rniga tizim (light/dark) mavzusi ishlatiladi.
+
+## Webhook nazoratchisi (watchdog)
+
+2026-yil 20-oktabr atrofida webhook tashqaridan o‘chirildi (`getWebhookInfo` → `url: ""`): Telegram xabarlarni
+botga yubormay qo‘ydi, Mini App esa ishlayverdi, shuning uchun hech kim payqamadi. Endi `checkWebhook`
+har 15 daqiqada tekshiradi: webhook yo‘q yoki boshqa manzilga o‘zgargan bo‘lsa, qayta o‘rnatadi (kutilayotgan
+xabarlar saqlanadi) va adminga xabar yuboradi. Telegram yetkazib berishdagi xatolar ham adminga boradi
+(bir xil muammo bo‘yicha 6 soatda bir marta). Token ishlamay qolsa, trigger xato bilan tugaydi va Google
+egasiga e-mail yuboradi. `/health` webhook holatini ham ko‘rsatadi.
+
+**Bot tokenini boshqa servisga (bot-konstruktor, n8n, Python skript) ulamang** — ular webhook’ni o‘chiradi.

@@ -46,6 +46,7 @@ function handleAdminCommand_(command, args, msg) {
         '✅ Bot ishlayapti\n' +
         csvFileStatus_() + '\n' +
         tradableFileStatus_() + '\n' +
+        webhookStatus_() + '\n' +
         `📊 Joiz tickerlar: ${meta.halal} · Nojoiz: ${meta.notHalal}\n` +
         (meta.tradable || meta.notTradable
           ? `📈 Savdo ro‘yxatida: ${meta.tradable} · Joiz, lekin ro‘yxatda yo‘q (⚠️): ${meta.notTradable}\n`

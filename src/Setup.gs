@@ -4,7 +4,7 @@
  *   2. Deploy → New deployment → Web app (Execute as: Me, Access: Anyone)
  *   3. setupWebhook()    — points Telegram to the Web App (getWebhookInfo / deleteWebhook)
  *   4. setBotUi()        — command list + Mini App menu button
- *   5. installTriggers() — refreshes the cache every 4 hours
+ *   5. installTriggers() — cache refresh every 4 hours + webhook watchdog every 15 min
  *   6. importFromDrive() — loads the database from CSV_FILE_ID (+ TRADABLE_FILE_ID); later: /update in the bot
  * All of them are safe to run again.
  */
@@ -49,17 +49,7 @@ function ensureSheet_(ss, name, header) {
 }
 
 function setupWebhook() {
-  const base = webAppUrl_();
-  if (!base || !/\/exec$/.test(base)) {
-    throw new Error('Web App URL topilmadi. Deploy qiling va WEB_APP_URL (…/exec) ni Script Properties’ga yozing.');
-  }
-  if (!cfg_('WEBHOOK_SECRET')) setCfg_('WEBHOOK_SECRET', newSecret_());
-  const res = tg_('setWebhook', {
-    url: `${base}?key=${cfg_('WEBHOOK_SECRET')}`,
-    allowed_updates: ['message', 'my_chat_member'],
-    drop_pending_updates: true,
-    max_connections: 40,
-  });
+  const res = setWebhook_(true);
   console.log(res.ok ? 'Webhook o‘rnatildi' : 'Xato: ' + res.description);
   getWebhookInfo();
 }
@@ -101,11 +91,13 @@ function setBotUi() {
 
 function installTriggers() {
   ScriptApp.getProjectTriggers()
-    .filter((t) => t.getHandlerFunction() === 'rebuildCache')
+    .filter((t) => ['rebuildCache', 'checkWebhook'].indexOf(t.getHandlerFunction()) !== -1)
     .forEach((t) => ScriptApp.deleteTrigger(t));
   // Cache TTL is 6 h; refreshing every 4 h means users never hit a cold cache.
   ScriptApp.newTrigger('rebuildCache').timeBased().everyHours(4).create();
-  console.log('Trigger o‘rnatildi: rebuildCache har 4 soatda');
+  // Puts the webhook back if something removes it (see Watchdog.gs).
+  ScriptApp.newTrigger('checkWebhook').timeBased().everyMinutes(15).create();
+  console.log('Triggerlar o‘rnatildi: rebuildCache har 4 soatda, checkWebhook har 15 daqiqada');
 }
 
 /** Quick self-test from the editor: looks up a few tickers from the current cache. */
