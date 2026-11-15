@@ -20,6 +20,12 @@ function checkWebhook() {
     throw new Error(`Telegram getWebhookInfo xatosi (${info.error_code || '?'}): ${info.description || ''}. BOT_TOKEN’ni tekshiring.`);
   }
   const r = info.result;
+  const allowed = r.allowed_updates || [];
+  if (r.url === webhookUrl_() && ALLOWED_UPDATES_.some((u) => allowed.indexOf(u) === -1)) {
+    // Same URL, older update list (before inline mode / buttons): fix quietly.
+    setWebhook_(false);
+    return;
+  }
   if (r.url !== webhookUrl_()) {
     const was = r.url ? `boshqa manzilga (${hostOf_(r.url)}) o‘zgartirilgan` : 'o‘chirib tashlangan';
     const res = setWebhook_(false); // keep pending messages: users still get their answers
@@ -48,10 +54,12 @@ function webhookUrl_() {
   return `${base}?key=${cfg_('WEBHOOK_SECRET')}`;
 }
 
+const ALLOWED_UPDATES_ = Object.freeze(['message', 'my_chat_member', 'inline_query', 'callback_query']);
+
 function setWebhook_(dropPending) {
   return tg_('setWebhook', {
     url: webhookUrl_(),
-    allowed_updates: ['message', 'my_chat_member'],
+    allowed_updates: ALLOWED_UPDATES_.slice(),
     drop_pending_updates: !!dropPending,
     max_connections: 40,
   });

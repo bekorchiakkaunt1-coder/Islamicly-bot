@@ -26,6 +26,13 @@
     }
     header { background: var(--brand); color: var(--brand-text); padding: 18px 16px 22px; }
     header h1 { margin: 0; font-size: 20px; letter-spacing: .2px; }
+    header .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .lang { display: inline-flex; border: 1px solid rgba(255,255,255,.45); border-radius: 999px; overflow: hidden; }
+    .lang button {
+      border: 0; background: transparent; color: var(--brand-text); font-size: 13px; font-weight: 600;
+      padding: 4px 10px; cursor: pointer; opacity: .75;
+    }
+    .lang button[aria-pressed="true"] { background: rgba(255,255,255,.22); opacity: 1; }
     header p { margin: 4px 0 0; font-size: 13px; opacity: .85; }
     main { padding: 0 16px 32px; max-width: 560px; margin: -12px auto 0; }
     .card { background: var(--card); border-radius: 16px; padding: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
@@ -73,42 +80,102 @@
 </head>
 <body>
   <header>
-    <h1>🕌 Joiz Tekshiruv</h1>
-    <p id="meta">Yuklanmoqda…</p>
+    <div class="top">
+      <h1>🕌 Joiz Tekshiruv</h1>
+      <div class="lang" role="group" aria-label="Til / Язык">
+        <button type="button" data-lang="uz">UZ</button>
+        <button type="button" data-lang="ru">RU</button>
+      </div>
+    </div>
+    <p id="meta">…</p>
   </header>
 
   <main>
     <div class="card">
       <form id="form" autocomplete="off">
-        <input id="q" placeholder="TTD, AAPL, MSFT" autocapitalize="characters" spellcheck="false" enterkeyhint="search">
-        <button class="go" id="go" type="submit">Tekshirish</button>
+        <input id="q" placeholder="TTD, AAPL, Apple" autocapitalize="characters" spellcheck="false" enterkeyhint="search">
+        <button class="go" id="go" type="submit" data-t="go"></button>
       </form>
-      <p class="hint">Bir nechta tickerni vergul yoki bo‘sh joy bilan yozing (10 tagacha).</p>
+      <p class="hint" data-t="hint"></p>
       <div class="suggest" id="suggest"></div>
     </div>
 
-    <h2 id="resTitle" hidden>Natija</h2>
+    <h2 id="resTitle" hidden data-t="result"></h2>
     <div class="results" id="results"></div>
 
-    <h2 id="recentTitle" hidden>Oxirgi qidiruvlar</h2>
+    <h2 id="recentTitle" hidden data-t="recent"></h2>
     <div class="suggest" id="recent"></div>
 
-    <p class="note">
-      ℹ️ Ma’lumot manbasi: Islamicly. Muhim qaror oldidan
-      <a href="https://islamicly.com" target="_blank" rel="noopener">islamicly.com</a>’da tekshirib oling.
+    <p class="note"><span data-t="source"></span>
+      <a href="https://islamicly.com" target="_blank" rel="noopener">islamicly.com</a><span data-t="source2"></span>
     </p>
   </main>
 
   <script>
-    const LABEL = { HALAL: '✅ JOIZ', NOT_HALAL: '❌ NOJOIZ', DOUBTFUL: '⚠️ SHUBHALI', NOT_FOUND: '⚠️ RO‘YXATDA YO‘Q', CONFLICT: '⚠️ 2 XIL KOMPANIYA' };
+    const I18N = {
+      uz: {
+        go: 'Tekshirish',
+        hint: 'Ticker yoki kompaniya nomini yozing. Bir nechta tickerni vergul bilan (10 tagacha).',
+        result: 'Natija', byName: 'Nom bo‘yicha topildi', recent: 'Oxirgi qidiruvlar',
+        source: 'ℹ️ Ma’lumot manbasi: Islamicly. Muhim qaror oldidan ', source2: '’da tekshirib oling.',
+        date: 'Baza yangilangan sana', loading: 'Yuklanmoqda…', empty: 'Ro‘yxat hali yuklanmagan',
+        tooMany: '⚠️ Bir so‘rovda ko‘pi bilan 10 ta ticker yozing.',
+        none: '❌ Topilmadi. Masalan: TTD, AAPL yoki Apple',
+        notFound: 'Ro‘yxatda yo‘q ticker nojoiz degani emas — islamicly.com’da alohida tekshiring.',
+        tradeShort: '⚠️ Savdo ro‘yxatida yo‘q',
+        trade: '⚠️ Islamicly bo‘yicha joiz, lekin savdo qilinadigan aksiyalar ro‘yxatiga kirmagan (Yahoo tekshiruvidan o‘tmagan). ' +
+          'Likvidlik yoki savdo imkoniyati cheklangan bo‘lishi mumkin. Sotib olishdan oldin o‘zingiz tekshiring.',
+        error: 'Xatolik: ',
+        status: { HALAL: '✅ JOIZ', NOT_HALAL: '❌ NOJOIZ', DOUBTFUL: '⚠️ SHUBHALI', NOT_FOUND: '⚠️ RO‘YXATDA YO‘Q', CONFLICT: '⚠️ 2 XIL KOMPANIYA' },
+      },
+      ru: {
+        go: 'Проверить',
+        hint: 'Напишите тикер или название компании. Несколько тикеров — через запятую (до 10).',
+        result: 'Результат', byName: 'Найдено по названию', recent: 'Недавние запросы',
+        source: 'ℹ️ Источник данных: Islamicly. Перед важным решением проверьте на ', source2: '.',
+        date: 'База обновлена', loading: 'Загрузка…', empty: 'Список ещё не загружен',
+        tooMany: '⚠️ Не больше 10 тикеров за один запрос.',
+        none: '❌ Ничего не найдено. Например: TTD, AAPL или Apple',
+        notFound: 'Отсутствие в списке не значит «не халяль» — проверьте отдельно на islamicly.com.',
+        tradeShort: '⚠️ Нет в списке торгуемых',
+        trade: '⚠️ По Islamicly — халяль, но акция не входит в список торгуемых (не прошла проверку Yahoo). ' +
+          'Ликвидность или возможность торговли могут быть ограничены. Проверьте сами перед покупкой.',
+        error: 'Ошибка: ',
+        status: { HALAL: '✅ ХАЛЯЛЬ', NOT_HALAL: '❌ НЕ ХАЛЯЛЬ', DOUBTFUL: '⚠️ СОМНИТЕЛЬНО', NOT_FOUND: '⚠️ НЕТ В СПИСКЕ', CONFLICT: '⚠️ 2 РАЗНЫЕ КОМПАНИИ' },
+      },
+    };
     const $ = (id) => document.getElementById(id);
     const tg = window.Telegram && window.Telegram.WebApp;
     if (tg) { try { tg.ready(); tg.expand(); } catch (e) {} }
 
     const store = {
-      get() { try { return JSON.parse(localStorage.getItem('recent') || '[]'); } catch (e) { return []; } },
-      set(v) { try { localStorage.setItem('recent', JSON.stringify(v)); } catch (e) {} },
+      get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+      set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
     };
+
+    function detectLang() {
+      const saved = store.get('lang', null);
+      if (saved === 'uz' || saved === 'ru') return saved;
+      const code = tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code;
+      return /^(ru|uk|be|kk)/i.test(code || navigator.language || '') ? 'ru' : 'uz';
+    }
+    let lang = detectLang();
+    let meta = null;
+    let last = null; // last results, re-rendered when the language changes
+    const t = (k) => I18N[lang][k];
+
+    function applyLang() {
+      document.documentElement.lang = lang;
+      document.querySelectorAll('[data-t]').forEach((n) => { n.textContent = t(n.getAttribute('data-t')); });
+      document.querySelectorAll('.lang button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
+      renderMeta();
+      if (last) renderResults(last, true);
+    }
+    document.querySelectorAll('.lang button').forEach((b) => b.addEventListener('click', () => {
+      lang = b.dataset.lang;
+      store.set('lang', lang);
+      applyLang();
+    }));
 
     function el(tag, cls, text) {
       const n = document.createElement(tag);
@@ -126,65 +193,60 @@
       return c;
     }
 
-    function renderResults(data) {
+    function renderResults(data, quiet) {
+      last = data;
       const box = $('results');
       box.replaceChildren();
       $('resTitle').hidden = false;
-      if (data.error === 'too_many') {
-        box.appendChild(el('div', 'error', '⚠️ Bir so‘rovda ko‘pi bilan 10 ta ticker yozing.'));
-        return;
-      }
-      if (!data.results.length) {
-        box.appendChild(el('div', 'error', '❌ Ticker topilmadi. Masalan: TTD yoki TTD, AAPL, MSFT'));
-        return;
-      }
+      $('resTitle').textContent = data.byName ? t('byName') : t('result');
+      if (data.error === 'too_many') { box.appendChild(el('div', 'error', t('tooMany'))); return; }
+      if (!data.results.length) { box.appendChild(el('div', 'error', t('none'))); return; }
+      const S = t('status');
       data.results.forEach((r) => {
         const row = el('div', 'row ' + r.status);
         const info = el('span', 't', r.ticker);
         if (r.status === 'CONFLICT') {
-          r.variants.forEach((v) => info.appendChild(el('span', 'vars', LABEL[v.status] + ' — ' + v.company)));
+          r.variants.forEach((v) => info.appendChild(el('span', 'vars', S[v.status] + ' — ' + v.company)));
         } else if (r.company) {
           info.appendChild(el('span', 'co', r.company));
         }
-        if (r.status === 'HALAL' && r.tradable === false) info.appendChild(el('span', 'tw', '⚠️ Savdo ro‘yxatida yo‘q'));
+        if (r.status === 'HALAL' && r.tradable === false) info.appendChild(el('span', 'tw', t('tradeShort')));
         row.appendChild(info);
-        row.appendChild(el('span', 'badge', LABEL[r.status]));
+        row.appendChild(el('span', 'badge', S[r.status]));
         box.appendChild(row);
       });
-      if (data.results.some((r) => r.status === 'NOT_FOUND')) {
-        box.appendChild(el('div', 'empty',
-          'Ro‘yxatda yo‘q ticker nojoiz degani emas — islamicly.com’da alohida tekshiring.'));
-      }
-      if (data.results.some((r) => r.status === 'HALAL' && r.tradable === false)) {
-        box.appendChild(el('div', 'empty',
-          '⚠️ Islamicly bo‘yicha joiz, lekin savdo qilinadigan aksiyalar ro‘yxatiga kirmagan (Yahoo tekshiruvidan o‘tmagan). ' +
-          'Likvidlik yoki savdo imkoniyati cheklangan bo‘lishi mumkin. Sotib olishdan oldin o‘zingiz tekshiring.'));
-      }
+      if (data.results.some((r) => r.status === 'NOT_FOUND')) box.appendChild(el('div', 'empty', t('notFound')));
+      if (data.results.some((r) => r.status === 'HALAL' && r.tradable === false)) box.appendChild(el('div', 'empty', t('trade')));
+      if (quiet) return;
       const recent = data.results.map((r) => ({ ticker: r.ticker, status: r.status }))
-        .concat(store.get().filter((x) => !data.results.some((r) => r.ticker === x.ticker)))
+        .concat(store.get('recent', []).filter((x) => !data.results.some((r) => r.ticker === x.ticker)))
         .slice(0, 12);
-      store.set(recent);
+      store.set('recent', recent);
       renderRecent();
       if (tg && tg.HapticFeedback) { try { tg.HapticFeedback.notificationOccurred('success'); } catch (e) {} }
     }
 
     function renderRecent() {
-      const list = store.get();
+      const list = store.get('recent', []);
       $('recentTitle').hidden = !list.length;
       $('recent').replaceChildren(...list.map((r) => chip(r, () => check(r.ticker))));
+    }
+
+    function renderMeta() {
+      $('meta').textContent = !meta ? t('loading') : meta.total ? `📅 ${t('date')}: ${meta.date}` : t('empty');
     }
 
     function check(text) {
       const q = (text !== undefined ? text : $('q').value).trim();
       if (!q) return;
-      $('q').value = q.toUpperCase();
+      $('q').value = q;
       $('suggest').replaceChildren();
       $('go').disabled = true;
       google.script.run
         .withSuccessHandler((data) => { $('go').disabled = false; renderResults(data); })
         .withFailureHandler((err) => {
           $('go').disabled = false;
-          $('results').replaceChildren(el('div', 'error', 'Xatolik: ' + (err && err.message || err)));
+          $('results').replaceChildren(el('div', 'error', t('error') + (err && err.message || err)));
         })
         .checkText(q);
     }
@@ -193,30 +255,29 @@
     let lastQuery = '';
     $('q').addEventListener('input', () => {
       clearTimeout(timer);
-      const parts = $('q').value.split(/[\s,;#$]+/);
-      const last = (parts[parts.length - 1] || '').toUpperCase();
-      if (!last) { $('suggest').replaceChildren(); return; }
+      const value = $('q').value;
+      // One word or a name ("trade desk") -> the whole text; a list -> its last item.
+      const parts = value.split(/[,;#$]+/);
+      const lastPart = (parts[parts.length - 1] || '').trim();
+      if (!lastPart) { $('suggest').replaceChildren(); return; }
       timer = setTimeout(() => {
-        lastQuery = last;
+        lastQuery = lastPart;
         google.script.run.withSuccessHandler((items) => {
-          if (lastQuery !== last) return;
+          if (lastQuery !== lastPart) return;
           $('suggest').replaceChildren(...items.map((r) => chip(r, () => {
-            parts[parts.length - 1] = r.ticker;
-            $('q').value = parts.join(', ');
+            parts[parts.length - 1] = (parts.length > 1 ? ' ' : '') + r.ticker;
+            $('q').value = parts.join(',');
             check();
           })));
-        }).searchTickers(last);
+        }).suggestTickers(lastPart);
       }, 250);
     });
 
     $('form').addEventListener('submit', (e) => { e.preventDefault(); check(); });
 
-    google.script.run.withSuccessHandler((m) => {
-      $('meta').textContent = m.total
-        ? `📅 Baza yangilangan sana: ${m.date}`
-        : 'Ro‘yxat hali yuklanmagan';
-    }).getMeta();
+    google.script.run.withSuccessHandler((m) => { meta = m; renderMeta(); }).getMeta();
 
+    applyLang();
     renderRecent();
   </script>
 </body>

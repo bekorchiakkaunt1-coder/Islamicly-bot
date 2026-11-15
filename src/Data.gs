@@ -282,7 +282,17 @@ function importDatabaseText_(text, tradable) {
   const before = statusMap_(readIndexFromSheet_());
   const meta = replaceStocks_(rows);
   const after = statusMap_(rebuildIndex_(false));
-  return { meta, skipped, extras, diff: Object.keys(before).length ? diffIndexes(before, after) : null };
+  const first = !Object.keys(before).length;
+  let watchChanged = 0;
+  if (!first) {
+    try {
+      watchChanged = queueWatchAlerts_(before, after);
+    } catch (err) {
+      // The database is already replaced; a failed alert queue must not hide that.
+      console.error('queueWatchAlerts_: ' + (err && err.stack ? err.stack : err));
+    }
+  }
+  return { meta, skipped, extras, watchChanged, diff: first ? null : diffIndexes(before, after) };
 }
 
 /**
@@ -354,11 +364,59 @@ function applyDatabaseDate_(result, txtDate, tradable) {
 
 /* ---------- Functions called from the Mini App via google.script.run ---------- */
 
-/** Free text from the Mini App ("ttd aapl", "#TTD, AAPL#") -> results, same rules as a private chat. */
+/**
+ * Free text from the Mini App ("ttd aapl", "#TTD, AAPL#", "apple") -> results, same rules
+ * as a private chat: tickers first, a company-name search when none of them is listed.
+ */
 function checkText(text) {
-  const parsed = parseTickers(String(text || ''), 'private');
-  if (!parsed || parsed.error) return { results: [], error: parsed ? parsed.error : 'none' };
-  return { results: lookupTickers_(parsed.tickers) };
+  const src = String(text || '');
+  const parsed = parseTickers(src, 'private');
+  if (parsed && parsed.error === 'too_many') return { results: [], error: 'too_many' };
+  const results = parsed && parsed.tickers ? lookupTickers_(parsed.tickers) : [];
+  if (results.every((r) => r.status === STATUS.NOT_FOUND)) {
+    const named = searchByName_(src, 8);
+    if (named.length) {
+      recordStats_(named.map((r) => r.ticker));
+      return { results: named, byName: true };
+    }
+  }
+  if (!results.length) return { results: [], error: 'none' };
+  recordStats_(parsed.tickers);
+  return { results };
+}
+
+/**
+ * Company-name search over the whole list ("apple", "trade desk", "nvid"):
+ * up to `limit` resolved entries, best match first. Needs 3+ letters.
+ */
+function searchByName_(query, limit) {
+  if (nameQueryLength(query) < 3) return [];
+  const meta = indexMeta_();
+  const map = lettersMap_(meta.letters || []);
+  const best = {};
+  Object.keys(map).forEach((t) => {
+    map[t].forEach((v) => {
+      const s = nameScore(query, v.company);
+      if (s >= 50 && (!best[t] || s > best[t].s)) best[t] = { s, len: v.company.length };
+    });
+  });
+  const top = Object.keys(best)
+    .sort((a, b) => best[b].s - best[a].s || best[a].len - best[b].len || a.length - b.length || (a < b ? -1 : 1))
+    .slice(0, limit || 8);
+  return lookupTickers_(top);
+}
+
+/** Mini App suggestions: ticker prefix matches, then company-name matches. */
+function suggestTickers(query) {
+  const out = searchTickers(query);
+  if (out.length < 8 && nameQueryLength(query) >= 3) {
+    const seen = {};
+    out.forEach((r) => (seen[r.ticker] = true));
+    searchByName_(query, 8).forEach((r) => {
+      if (!seen[r.ticker] && out.length < 8) out.push({ ticker: r.ticker, status: r.status });
+    });
+  }
+  return out;
 }
 
 /** Prefix suggestions for the search box. */

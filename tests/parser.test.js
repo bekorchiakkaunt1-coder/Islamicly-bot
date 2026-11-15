@@ -6,11 +6,13 @@ const vm = require('node:vm');
 
 const code = fs.readFileSync(path.join(__dirname, '..', 'src', 'Parser.gs'), 'utf8');
 const api = vm.runInNewContext(
-  code + '\n;({ parseTickers, normalizeTicker, normalizeStatus, parseStocksCsv, parseIslamiclyDump, looksLikeIslamiclyDump, diffIndexes, applyTradable, tradableExtras, extractFileDate, csvLatestDate, STATUS })',
+  code + '\n;({ parseTickers, normalizeTicker, normalizeStatus, parseStocksCsv, parseIslamiclyDump, looksLikeIslamiclyDump, diffIndexes, applyTradable, tradableExtras, extractFileDate, csvLatestDate, nameScore, nameQueryLength, ' +
+  'bumpCounts, topCounts, isoWeek, watchChanges, STATUS })',
 );
 const {
   parseTickers, normalizeTicker, normalizeStatus, parseStocksCsv, parseIslamiclyDump, looksLikeIslamiclyDump,
-  diffIndexes, applyTradable, tradableExtras, extractFileDate, csvLatestDate, STATUS,
+  diffIndexes, applyTradable, tradableExtras, extractFileDate, csvLatestDate, nameScore, nameQueryLength,
+  bumpCounts, topCounts, isoWeek, watchChanges, STATUS,
 } = api;
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
@@ -213,6 +215,43 @@ const cases = [
     const rows = [['NVDA', 'HALAL', '', ''], ['JPM', 'NOT_HALAL', '', '']];
     assert.deepEqual(plain(tradableExtras(rows, ['NVDA', 'JPM', 'ZZZ'])), ['JPM', 'ZZZ']);
     assert.deepEqual(plain(tradableExtras(rows, ['NVDA'])), []);
+  }],
+  ['nameScore: company names', () => {
+    assert.equal(nameScore('apple', 'Apple Inc'), 100);
+    assert.equal(nameScore('Apple', 'Apple Hospitality REIT Inc'), 90);
+    assert.equal(nameScore('trade desk', 'The Trade Desk Inc'), 100);
+    assert.equal(nameScore('nvid', 'NVIDIA Corp'), 80);
+    assert.equal(nameScore('meta', 'Meta Platforms Inc'), 90);
+    assert.equal(nameScore('berkshire hathaway', 'Berkshire Hathaway Inc'), 100);
+    assert.equal(nameScore('johnson', 'Johnson & Johnson'), 90);
+    assert.equal(nameScore('desk', 'The Trade Desk Inc'), 50);
+    assert.equal(nameScore('xyz', 'Apple Inc'), 0);
+    assert.equal(nameScore('inc', 'Apple Inc'), 0); // noise words alone match nothing
+    assert.equal(nameQueryLength('the inc'), 0);
+    assert.equal(nameQueryLength('ai'), 2);
+  }],
+  ['bumpCounts / topCounts: counting and the size cap', () => {
+    let m = bumpCounts({}, ['TTD', 'AAPL', 'TTD'], 0);
+    assert.deepEqual(plain(m), { TTD: 2, AAPL: 1 });
+    m = bumpCounts(m, ['TTD'], 0);
+    assert.deepEqual(plain(topCounts(m, 1)), [['TTD', 3]]);
+    const many = {};
+    for (let i = 0; i < 12; i++) many['T' + i] = i + 1;
+    const capped = bumpCounts(many, ['T11'], 10);
+    assert.equal(Object.keys(capped).length, 8);
+    assert.equal(capped.T11, 13);
+    assert.ok(!('T0' in capped));
+  }],
+  ['isoWeek', () => {
+    assert.equal(isoWeek(new Date(2026, 10, 16)), '2026-W47');
+    assert.equal(isoWeek(new Date(2026, 0, 1)), '2026-W01');
+    assert.equal(isoWeek(new Date(2027, 0, 1)), '2026-W53');
+  }],
+  ['watchChanges: only watched tickers whose status changed', () => {
+    const before = { TTD: 'NOT_HALAL', AAPL: 'HALAL', XYZ: 'HALAL' };
+    const after = { TTD: 'HALAL', AAPL: 'HALAL', NEW: 'HALAL' };
+    assert.deepEqual(plain(watchChanges(before, after, ['TTD', 'AAPL', 'XYZ', 'NEW', 'NONE'])),
+      { TTD: ['N', 'H'], XYZ: ['H', 'X'], NEW: ['X', 'H'] });
   }],
   ['diffIndexes', () => {
     const d = plain(diffIndexes(

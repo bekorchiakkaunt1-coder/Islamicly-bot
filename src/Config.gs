@@ -17,7 +17,7 @@
  *   MENU_BUTTON_TEXT  text of the Mini App button in the chat (default: Open)
  *
  * Compliant = JOIZ, Non Compliant = NOJOIZ. A ticker missing from the file is
- * "RO‘YXATDA YO‘Q" — never NOJOIZ.
+ * "RO‘YXATDA YO‘Q" — never NOJOIZ. User-facing texts (uz/ru) are in I18n.gs.
  */
 
 const BOT_NAME = 'Joiz Tekshiruv';
@@ -29,53 +29,16 @@ const LIMITS = Object.freeze({
   CACHE_TTL: 21600, // 6 h, CacheService maximum
   BROADCAST_BATCH: 25,
   BROADCAST_BUDGET_MS: 4.5 * 60 * 1000, // stay under the 6 min execution limit
+  WATCH_MAX: 30, // tickers in one user's watch list
+  TOP_CAP: 300, // tickers kept in each /top counter
 });
 
 const STATUS_ICON = Object.freeze({ HALAL: '✅', NOT_HALAL: '❌', DOUBTFUL: '⚠️', NOT_FOUND: '⚠️', CONFLICT: '⚠️' });
-const STATUS_WORD = Object.freeze({
-  HALAL: 'JOIZ',
-  NOT_HALAL: 'NOJOIZ',
-  DOUBTFUL: 'SHUBHALI',
-  NOT_FOUND: 'RO‘YXATDA YO‘Q',
-  CONFLICT: '2 XIL KOMPANIYA',
-});
-
 /** How statuses are written back to the Stocks sheet. */
 const STATUS_SHEET_TEXT = Object.freeze({
   HALAL: 'Compliant',
   NOT_HALAL: 'Non Compliant',
   DOUBTFUL: 'Doubtful',
-});
-
-const EXAMPLES = 'TTD\n$TTD\n#TTD#\n/check TTD';
-
-const TEXT = Object.freeze({
-  START:
-    'Assalomu alaykum! Joiz Tekshiruv botiga xush kelibsiz 🕌\n\n' +
-    'Ticker yozing — Islamicly ro‘yxati bo‘yicha joiz yoki nojoizligini darhol aytaman.\n\n' +
-    'Yozish usullari:\n' + EXAMPLES + '\n\n' +
-    'Bir nechta ticker (10 tagacha):\nTTD, AAPL, MSFT',
-  NOT_FOUND_NOTE:
-    'Bu ticker Islamicly ro‘yxatida topilmadi.\n' +
-    'Bu uning nojoiz ekanini anglatmaydi — islamicly.com’da alohida tekshiring.',
-  NOT_FOUND_NOTE_MANY:
-    '⚠️ Ro‘yxatda yo‘q ticker nojoiz degani emas — islamicly.com’da alohida tekshiring.',
-  TRADE_WARN:
-    '⚠️ Islamicly bo‘yicha joiz, lekin savdo qilinadigan aksiyalar ro‘yxatiga kirmagan (Yahoo tekshiruvidan o‘tmagan). ' +
-    'Likvidlik yoki savdo imkoniyati cheklangan bo‘lishi mumkin. Sotib olishdan oldin o‘zingiz tekshiring.',
-  TRADE_WARN_MANY:
-    '⚠️ Joiz, lekin savdo qilinadigan aksiyalar ro‘yxatida yo‘q — savdo imkoniyati cheklangan bo‘lishi mumkin. ' +
-    'Sotib olishdan oldin o‘zingiz tekshiring.',
-  CONFLICT_NOTE: 'Bu ticker ro‘yxatda ikki kompaniyada uchraydi. Sizga keraklisini kompaniya nomi bo‘yicha aniqlang.',
-  RESULT_HEADER: '📋 NATIJA',
-  NO_TICKER: '❌ Ticker topilmadi. Masalan: TTD, $TTD yoki /check TTD',
-  // A function: INPUT lives in Parser.gs, which may load after this file.
-  TOO_MANY: () => `⚠️ Bir xabarda ko‘pi bilan ${INPUT.MAX_TICKERS} ta ticker yuboring.`,
-  TEMP_ERROR: '⚠️ Vaqtinchalik xatolik. Birozdan keyin qayta urinib ko‘ring.',
-  MINI_APP_BUTTON: '🔎 Ilovani ochish',
-  DB_UPDATED: (meta) =>
-    '✅ Ro‘yxat yangilandi\n' +
-    `📅 Sana: ${databaseDate_(meta)}`,
 });
 
 let PROPS_MEMO_ = null;

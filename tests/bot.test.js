@@ -7,9 +7,14 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
-const code = ['Parser.gs', 'Config.gs', 'Data.gs', 'Handlers.gs'].map(read).join('\n');
-const api = vm.runInNewContext(code + '\n;({ formatResults_, resolveEntry_, packLetter_, unpackLetter_, notTradable_, TEXT, STATUS })');
-const { formatResults_, resolveEntry_, packLetter_, unpackLetter_, notTradable_, TEXT, STATUS } = api;
+const code = ['Parser.gs', 'Config.gs', 'I18n.gs', 'Data.gs', 'Users.gs', 'Handlers.gs', 'Watch.gs'].map(read).join('\n');
+const api = vm.runInNewContext(code + '\n;({ formatResults_: (r, l, h) => formatResults_(r, l || "uz", h), resolveEntry_, packLetter_, unpackLetter_, ' +
+  'notTradable_, TEXTS, STATUS_WORDS, STATUS, formatWatchAlert_, toggleKeyboard_, normalizeLang_, defaultLang_ })');
+const {
+  formatResults_, resolveEntry_, packLetter_, unpackLetter_, notTradable_, TEXTS, STATUS_WORDS, STATUS,
+  formatWatchAlert_, toggleKeyboard_, normalizeLang_, defaultLang_,
+} = api;
+const TEXT = TEXTS.uz;
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
 const res = (ticker, status, company, tradable) => {
@@ -76,7 +81,63 @@ const cases = [
     // Cache written before this change: 3 columns -> unknown, no warning.
     assert.deepEqual(plain(unpackLetter_('AAPL\tH\tApple Inc')), { AAPL: [{ status: 'HALAL', company: 'Apple Inc' }] });
   }],
+  ['Russian answers use Russian words and notes', () => {
+    assert.equal(formatResults_([res('NVDA', 'HALAL', 'NVIDIA Corp', true)], 'ru'), '✅ NVDA — ХАЛЯЛЬ\nNVIDIA Corp');
+    assert.equal(formatResults_([res('XYZ', 'HALAL', 'Company Inc', false)], 'ru'),
+      '✅ XYZ — ХАЛЯЛЬ\nCompany Inc\n\n' + TEXTS.ru.TRADE_WARN);
+    assert.match(formatResults_([res('QQQQ', 'NOT_FOUND', '')], 'ru'), /НЕТ В СПИСКЕ[\s\S]*islamicly\.com/);
+  }],
+  ['name results always use the list layout with the given header', () => {
+    const t = formatResults_([res('AAPL', 'HALAL', 'Apple Inc', true)], 'uz', TEXT.NAME_HEADER);
+    assert.equal(t, TEXT.NAME_HEADER + '\n\n✅ AAPL — JOIZ · Apple Inc');
+  }],
+  ['every text key exists in both languages with the same kind', () => {
+    const uz = TEXTS.uz;
+    const ru = TEXTS.ru;
+    assert.deepEqual(Object.keys(ru).sort(), Object.keys(uz).sort());
+    Object.keys(uz).forEach((k) => assert.equal(typeof ru[k], typeof uz[k], k));
+    assert.deepEqual(Object.keys(STATUS_WORDS.ru).sort(), Object.keys(STATUS_WORDS.uz).sort());
+    assert.deepEqual(TEXTS.ru.COMMANDS.map((c) => c[0]), TEXTS.uz.COMMANDS.map((c) => c[0]));
+    // Telegram: command descriptions 3..256 chars, commands lower-case a-z0-9_.
+    LANGS_OK(TEXTS.uz.COMMANDS.concat(TEXTS.ru.COMMANDS));
+    assert.ok(TEXTS.uz.SHORT_DESCRIPTION.length <= 120 && TEXTS.ru.SHORT_DESCRIPTION.length <= 120);
+    assert.ok(TEXTS.uz.DESCRIPTION.length <= 512 && TEXTS.ru.DESCRIPTION.length <= 512);
+  }],
+  ['START mentions inline mode only when the bot username is known', () => {
+    assert.match(TEXTS.uz.START('Islamiclybot'), /@Islamiclybot TTD/);
+    assert.ok(!TEXTS.ru.START(null).includes('@'));
+  }],
+  ['language helpers', () => {
+    assert.equal(defaultLang_('ru'), 'ru');
+    assert.equal(defaultLang_('uk'), 'ru');
+    assert.equal(defaultLang_('uz'), 'uz');
+    assert.equal(defaultLang_('en'), 'uz');
+    assert.equal(defaultLang_(undefined), 'uz');
+    assert.equal(normalizeLang_('RU'), 'ru');
+    assert.equal(normalizeLang_('русский'), 'ru');
+    assert.equal(normalizeLang_('o‘zbek'), 'uz');
+    assert.equal(normalizeLang_('uz'), 'uz');
+    assert.equal(normalizeLang_('en'), null);
+  }],
+  ['watch alert lists only the user\'s changed tickers, in their language', () => {
+    const changes = { TTD: ['N', 'H'], XYZ: ['H', 'X'], ZZZ: ['H', 'N'] };
+    assert.equal(formatWatchAlert_(changes, ['TTD', 'XYZ', 'AAPL'], 'uz', '06.10.2026'),
+      TEXT.WATCH_ALERT_HEADER('06.10.2026') + '\n\n✅ TTD: NOJOIZ → JOIZ\n⚠️ XYZ: JOIZ → RO‘YXATDA YO‘Q\n\n' + TEXT.WATCH_ALERT_FOOTER);
+    assert.match(formatWatchAlert_(changes, ['ZZZ'], 'ru', '06.10.2026'), /❌ ZZZ: ХАЛЯЛЬ → НЕ ХАЛЯЛЬ/);
+    assert.equal(formatWatchAlert_(changes, ['AAPL'], 'uz', 'x'), null);
+  }],
+  ['watch button toggles between add and remove', () => {
+    assert.deepEqual(plain(toggleKeyboard_('TTD', false, 'uz')), [[{ text: TEXT.WATCH_BTN, callback_data: 'w:TTD' }]]);
+    assert.deepEqual(plain(toggleKeyboard_('BRK.B', true, 'ru')), [[{ text: TEXTS.ru.UNWATCH_BTN, callback_data: 'u:BRK.B' }]]);
+  }],
 ];
+
+function LANGS_OK(cmds) {
+  cmds.forEach(([c, d]) => {
+    assert.match(c, /^[a-z0-9_]{1,32}$/);
+    assert.ok(d.length >= 3 && d.length <= 256, d);
+  });
+}
 
 let failed = 0;
 for (const [name, fn] of cases) {

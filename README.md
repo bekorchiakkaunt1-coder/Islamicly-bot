@@ -197,6 +197,7 @@ Project Settings → Script Properties:
 node tests/parser.test.js
 node tests/bot.test.js
 node tests/watchdog.test.js
+node tests/flow.test.js   # dist/Code.gs: to‘liq oqimlar, Apps Script xizmatlari soxta
 ```
 
 ## Eslatmalar
@@ -206,6 +207,39 @@ node tests/watchdog.test.js
 - Chat ichidagi Mini App tugmasi matni: `MENU_BUTTON_TEXT` (standart `Open`), o‘zgartirgandan keyin `setBotUi` ni ishga tushiring.
 - Apps Script header o‘qiy olmaydi, shuning uchun webhook kaliti URL’da (`?key=`) tekshiriladi.
 - Mini App Google iframe ichida ochiladi, shuning uchun Telegram mavzusi o‘rniga tizim (light/dark) mavzusi ishlatiladi.
+
+## Yangi imkoniyatlar (16.11.2026)
+
+### 🔔 Kuzatuv ro‘yxati
+- `/watch TTD AAPL` — kuzatuvga qo‘shish (30 tagacha), `/unwatch TTD` yoki `/unwatch all`, `/mylist` — ro‘yxat (har tickerda ❌ tugma).
+- Shaxsiy chatda bitta ticker javobi ostida **🔔 Kuzatish / 🔕 Kuzatuvdan olish** tugmasi.
+- Baza yangilanganda (`/reload`, `/update`, faylni botga yuborish) kuzatuvdagi tickerning statusi o‘zgarsa,
+  har bir foydalanuvchiga **bitta xabar** keladi: `❌ TTD: JOIZ → NOJOIZ`. Admin hisobotida nechta ticker o‘zgargani ko‘rinadi.
+- Ma’lumot `Users` varag‘ining `Watch` ustunida (`TTD,AAPL`). Faqat shaxsiy chatda ishlaydi.
+
+### 💬 Inline rejim
+- Istalgan chatda: `@Islamiclybot TTD`, `@Islamiclybot TTD AAPL` (yuqorida “Hammasi” bandi), `@Islamiclybot apple`, `@Islamiclybot NVD`.
+- **Bir marta yoqish kerak:** @BotFather → `/setinline` → botni tanlang → placeholder: `TTD yoki Apple`.
+
+### 🔎 Kompaniya nomi bilan qidirish
+- Shaxsiy chatda: `apple`, `trade desk`, `nvidia`, `/search berkshire`. Ticker topilmasa nom bo‘yicha qidiriladi.
+- Inline va Mini App’da ham ishlaydi. Guruhda ishlamaydi (suhbatga aralashmaslik uchun).
+
+### 🔥 /top (admin)
+- Bu hafta, o‘tgan hafta va barcha vaqt bo‘yicha eng ko‘p so‘ralgan tickerlar + “ro‘yxatda yo‘q, lekin so‘ralgan”.
+- Hisob 16.11.2026 dan boshlangan (`TOP_WEEK`, `TOP_PREV`, `TOP_ALL` Script Properties).
+
+### 🇷🇺 Rus tili
+- `/lang` (tugmalar) yoki `/lang ru`, `/lang uz`. Yangi foydalanuvchi Telegram tili ruscha bo‘lsa — ruscha boshlanadi.
+- Guruh tilini faqat guruh adminlari o‘zgartiradi. Umumiy xabarlar (`/update`) har kimga o‘z tilida boradi.
+- Buyruqlar menyusi va bot tavsifi ham ikki tilda (`setBotUi`). Mini App’da UZ | RU tugmasi.
+- Matnlar: `src/I18n.gs`. Rus tilida: JOIZ → ХАЛЯЛЬ, NOJOIZ → НЕ ХАЛЯЛЬ, RO‘YXATDA YO‘Q → НЕТ В СПИСКЕ.
+
+### Deploydan keyin bir marta
+1. `setup` — `Users` varag‘iga `Lang` va `Watch` ustunlari.
+2. `setupWebhook` — webhook endi `inline_query` va `callback_query` ham oladi (nazoratchi buni o‘zi ham tuzatadi).
+3. `setBotUi` — ikki tilli menyu va tavsif.
+4. @BotFather’da `/setinline`.
 
 ## Webhook nazoratchisi (watchdog)
 

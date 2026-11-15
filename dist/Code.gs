@@ -329,6 +329,105 @@ function diffIndexes(oldMap, newMap) {
   return d;
 }
 
+/* ------------------------- Company name search (pure) ------------------------- */
+
+/** Words that say nothing about which company it is ("Apple Inc" == "Apple"). */
+const NAME_NOISE_ = Object.freeze(['inc', 'corp', 'corporation', 'co', 'company', 'cos', 'ltd', 'limited', 'plc',
+  'sa', 'nv', 'ag', 'se', 'adr', 'ads', 'holdings', 'holding', 'hldgs', 'hldg', 'group', 'grp', 'the', 'class',
+  'llc', 'lp', 'trust', 'ord', 'shs', 'cl', 'com']);
+
+/** "The Trade Desk, Inc." -> "the trade desk inc" (latin letters and digits only). */
+function normalizeName(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[’'`ʻʼ]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function nameWords_(s) {
+  return normalizeName(s).split(' ').filter((w) => w && NAME_NOISE_.indexOf(w) === -1);
+}
+
+/**
+ * How well `query` names `company`, 0..100:
+ *   100 same name ("apple" / "Apple Inc")       90 whole-word start ("meta" / "Meta Platforms")
+ *    80 start of the name ("nvid" / "NVIDIA")     70 every word starts a name word, first one first
+ *    50 every word starts some name word         30 substring (4+ letters)        0 no match
+ */
+function nameScore(query, company) {
+  const q = nameWords_(query);
+  const n = nameWords_(company);
+  if (!q.length || !n.length) return 0;
+  const qs = q.join(' ');
+  const ns = n.join(' ');
+  if (qs === ns) return 100;
+  if (ns.indexOf(qs) === 0) return ns.charAt(qs.length) === ' ' ? 90 : 80;
+  if (q.every((w) => n.some((x) => x.indexOf(w) === 0))) return n[0].indexOf(q[0]) === 0 ? 70 : 50;
+  if (qs.length >= 4 && ns.indexOf(qs) !== -1) return 30;
+  return 0;
+}
+
+/** Letters a name query must have before the whole list is scanned. */
+function nameQueryLength(query) {
+  return nameWords_(query).join('').length;
+}
+
+/* ------------------------------ Counters (pure) ------------------------------ */
+
+/**
+ * Adds 1 to each key. When the map grows past `cap` keys the rarest ones are
+ * dropped (down to 80% of cap), so the JSON stays small enough for a Script Property.
+ */
+function bumpCounts(map, keys, cap) {
+  const m = Object.assign({}, map || {});
+  keys.forEach((k) => (m[k] = (m[k] || 0) + 1));
+  const ks = Object.keys(m);
+  if (cap && ks.length > cap) {
+    ks.sort((a, b) => m[b] - m[a] || (a < b ? -1 : 1))
+      .slice(Math.floor(cap * 0.8))
+      .forEach((k) => delete m[k]);
+  }
+  return m;
+}
+
+/** [[key, count], ...] most frequent first. */
+function topCounts(map, n) {
+  return Object.keys(map || {})
+    .map((k) => [k, map[k]])
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+    .slice(0, n);
+}
+
+/** ISO week of a date: "2026-W47". */
+function isoWeek(date) {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
+  return d.getUTCFullYear() + '-W' + (week < 10 ? '0' : '') + week;
+}
+
+/** Status <-> one-letter code for watch alerts ("X" = not in the list). */
+const WATCH_CODE_ = Object.freeze({ HALAL: 'H', NOT_HALAL: 'N', DOUBTFUL: 'D', CONFLICT: 'C', NOT_FOUND: 'X' });
+const WATCH_STATUS_ = Object.freeze({ H: 'HALAL', N: 'NOT_HALAL', D: 'DOUBTFUL', C: 'CONFLICT', X: 'NOT_FOUND' });
+
+/**
+ * Status changes of watched tickers between two { TICKER: STATUS } maps:
+ * { TICKER: [oldCode, newCode] }; a ticker missing from a map is NOT_FOUND.
+ */
+function watchChanges(before, after, watched) {
+  const out = {};
+  watched.forEach((t) => {
+    const o = WATCH_CODE_[before[t] || STATUS.NOT_FOUND];
+    const n = WATCH_CODE_[after[t] || STATUS.NOT_FOUND];
+    if (o !== n) out[t] = [o, n];
+  });
+  return out;
+}
+
 // ===== Config.gs =====
 
 /**
@@ -350,7 +449,7 @@ function diffIndexes(oldMap, newMap) {
  *   MENU_BUTTON_TEXT  text of the Mini App button in the chat (default: Open)
  *
  * Compliant = JOIZ, Non Compliant = NOJOIZ. A ticker missing from the file is
- * "RO‘YXATDA YO‘Q" — never NOJOIZ.
+ * "RO‘YXATDA YO‘Q" — never NOJOIZ. User-facing texts (uz/ru) are in I18n.gs.
  */
 
 const BOT_NAME = 'Joiz Tekshiruv';
@@ -362,53 +461,16 @@ const LIMITS = Object.freeze({
   CACHE_TTL: 21600, // 6 h, CacheService maximum
   BROADCAST_BATCH: 25,
   BROADCAST_BUDGET_MS: 4.5 * 60 * 1000, // stay under the 6 min execution limit
+  WATCH_MAX: 30, // tickers in one user's watch list
+  TOP_CAP: 300, // tickers kept in each /top counter
 });
 
 const STATUS_ICON = Object.freeze({ HALAL: '✅', NOT_HALAL: '❌', DOUBTFUL: '⚠️', NOT_FOUND: '⚠️', CONFLICT: '⚠️' });
-const STATUS_WORD = Object.freeze({
-  HALAL: 'JOIZ',
-  NOT_HALAL: 'NOJOIZ',
-  DOUBTFUL: 'SHUBHALI',
-  NOT_FOUND: 'RO‘YXATDA YO‘Q',
-  CONFLICT: '2 XIL KOMPANIYA',
-});
-
 /** How statuses are written back to the Stocks sheet. */
 const STATUS_SHEET_TEXT = Object.freeze({
   HALAL: 'Compliant',
   NOT_HALAL: 'Non Compliant',
   DOUBTFUL: 'Doubtful',
-});
-
-const EXAMPLES = 'TTD\n$TTD\n#TTD#\n/check TTD';
-
-const TEXT = Object.freeze({
-  START:
-    'Assalomu alaykum! Joiz Tekshiruv botiga xush kelibsiz 🕌\n\n' +
-    'Ticker yozing — Islamicly ro‘yxati bo‘yicha joiz yoki nojoizligini darhol aytaman.\n\n' +
-    'Yozish usullari:\n' + EXAMPLES + '\n\n' +
-    'Bir nechta ticker (10 tagacha):\nTTD, AAPL, MSFT',
-  NOT_FOUND_NOTE:
-    'Bu ticker Islamicly ro‘yxatida topilmadi.\n' +
-    'Bu uning nojoiz ekanini anglatmaydi — islamicly.com’da alohida tekshiring.',
-  NOT_FOUND_NOTE_MANY:
-    '⚠️ Ro‘yxatda yo‘q ticker nojoiz degani emas — islamicly.com’da alohida tekshiring.',
-  TRADE_WARN:
-    '⚠️ Islamicly bo‘yicha joiz, lekin savdo qilinadigan aksiyalar ro‘yxatiga kirmagan (Yahoo tekshiruvidan o‘tmagan). ' +
-    'Likvidlik yoki savdo imkoniyati cheklangan bo‘lishi mumkin. Sotib olishdan oldin o‘zingiz tekshiring.',
-  TRADE_WARN_MANY:
-    '⚠️ Joiz, lekin savdo qilinadigan aksiyalar ro‘yxatida yo‘q — savdo imkoniyati cheklangan bo‘lishi mumkin. ' +
-    'Sotib olishdan oldin o‘zingiz tekshiring.',
-  CONFLICT_NOTE: 'Bu ticker ro‘yxatda ikki kompaniyada uchraydi. Sizga keraklisini kompaniya nomi bo‘yicha aniqlang.',
-  RESULT_HEADER: '📋 NATIJA',
-  NO_TICKER: '❌ Ticker topilmadi. Masalan: TTD, $TTD yoki /check TTD',
-  // A function: INPUT lives in Parser.gs, which may load after this file.
-  TOO_MANY: () => `⚠️ Bir xabarda ko‘pi bilan ${INPUT.MAX_TICKERS} ta ticker yuboring.`,
-  TEMP_ERROR: '⚠️ Vaqtinchalik xatolik. Birozdan keyin qayta urinib ko‘ring.',
-  MINI_APP_BUTTON: '🔎 Ilovani ochish',
-  DB_UPDATED: (meta) =>
-    '✅ Ro‘yxat yangilandi\n' +
-    `📅 Sana: ${databaseDate_(meta)}`,
 });
 
 let PROPS_MEMO_ = null;
@@ -456,6 +518,206 @@ function formatDate_(date) {
 
 function escapeHtml_(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// ===== I18n.gs =====
+
+/**
+ * User-facing texts in Uzbek (uz, default) and Russian (ru).
+ * Admin-only messages stay in Uzbek (Admin.gs).
+ *
+ * Language of a chat: the Lang column of the Users sheet (/lang changes it).
+ * A new private chat starts with the Telegram app language (ru/uk/be/kk -> ru,
+ * everything else -> uz); a group starts with uz.
+ */
+
+const LANGS = Object.freeze(['uz', 'ru']);
+
+const STATUS_WORDS = Object.freeze({
+  uz: Object.freeze({
+    HALAL: 'JOIZ',
+    NOT_HALAL: 'NOJOIZ',
+    DOUBTFUL: 'SHUBHALI',
+    NOT_FOUND: 'RO‘YXATDA YO‘Q',
+    CONFLICT: '2 XIL KOMPANIYA',
+  }),
+  ru: Object.freeze({
+    HALAL: 'ХАЛЯЛЬ',
+    NOT_HALAL: 'НЕ ХАЛЯЛЬ',
+    DOUBTFUL: 'СОМНИТЕЛЬНО',
+    NOT_FOUND: 'НЕТ В СПИСКЕ',
+    CONFLICT: '2 РАЗНЫЕ КОМПАНИИ',
+  }),
+});
+
+const TEXTS = Object.freeze({
+  uz: Object.freeze({
+    START: (bot) =>
+      'Assalomu alaykum! Joiz Tekshiruv botiga xush kelibsiz 🕌\n\n' +
+      'Ticker yoki kompaniya nomini yozing — Islamicly ro‘yxati bo‘yicha joiz yoki nojoizligini darhol aytaman.\n\n' +
+      'Yozish usullari:\nTTD\n$TTD\n#TTD#\n/check TTD\nApple — kompaniya nomi\n\n' +
+      'Bir nechta ticker (10 tagacha):\nTTD, AAPL, MSFT\n\n' +
+      '🔔 Kuzatuv: /watch TTD — status o‘zgarsa xabar beraman. Ro‘yxatingiz: /mylist\n' +
+      (bot ? `💬 Istalgan chatda: @${bot} TTD\n` : '') +
+      '🌐 Til / Язык: /lang',
+    NOT_FOUND_NOTE:
+      'Bu ticker Islamicly ro‘yxatida topilmadi.\n' +
+      'Bu uning nojoiz ekanini anglatmaydi — islamicly.com’da alohida tekshiring.',
+    NOT_FOUND_NOTE_MANY:
+      '⚠️ Ro‘yxatda yo‘q ticker nojoiz degani emas — islamicly.com’da alohida tekshiring.',
+    CONFLICT_NOTE: 'Bu ticker ro‘yxatda ikki kompaniyada uchraydi. Sizga keraklisini kompaniya nomi bo‘yicha aniqlang.',
+    TRADE_WARN:
+      '⚠️ Islamicly bo‘yicha joiz, lekin savdo qilinadigan aksiyalar ro‘yxatiga kirmagan (Yahoo tekshiruvidan o‘tmagan). ' +
+      'Likvidlik yoki savdo imkoniyati cheklangan bo‘lishi mumkin. Sotib olishdan oldin o‘zingiz tekshiring.',
+    TRADE_WARN_MANY:
+      '⚠️ Joiz, lekin savdo qilinadigan aksiyalar ro‘yxatida yo‘q — savdo imkoniyati cheklangan bo‘lishi mumkin. ' +
+      'Sotib olishdan oldin o‘zingiz tekshiring.',
+    TRADE_SHORT: '⚠️ savdo ro‘yxatida yo‘q',
+    RESULT_HEADER: '📋 NATIJA',
+    NAME_HEADER: '🔎 Nom bo‘yicha topildi:',
+    NO_TICKER: '❌ Ticker topilmadi. Masalan: TTD, $TTD, /check TTD yoki kompaniya nomi: Apple',
+    TOO_MANY: () => `⚠️ Bir xabarda ko‘pi bilan ${INPUT.MAX_TICKERS} ta ticker yuboring.`,
+    TEMP_ERROR: '⚠️ Vaqtinchalik xatolik. Birozdan keyin qayta urinib ko‘ring.',
+    MINI_APP_BUTTON: '🔎 Ilovani ochish',
+    DB_UPDATED: (meta) => '✅ Ro‘yxat yangilandi\n' + `📅 Sana: ${databaseDate_(meta)}`,
+    SEARCH_USAGE: 'Kompaniya nomini yozing: /search apple',
+    SEARCH_NONE: '❌ Bu nom bo‘yicha kompaniya topilmadi.',
+
+    WATCH_BTN: '🔔 Kuzatish',
+    UNWATCH_BTN: '🔕 Kuzatuvdan olish',
+    WATCH_USAGE: 'Kuzatuvga qo‘shish: /watch TTD AAPL\nOlib tashlash: /unwatch TTD\nRo‘yxat: /mylist',
+    WATCH_ADDED: (list, n, max) =>
+      `🔔 Kuzatuvga qo‘shildi: ${list}\nJami: ${n}/${max}. Status o‘zgarsa, sizga xabar beraman.`,
+    WATCH_NOTHING_NEW: 'Bu tickerlar allaqachon ro‘yxatingizda. Ro‘yxat: /mylist',
+    WATCH_FULL: (max) => `⚠️ Kuzatuv ro‘yxati to‘ldi (${max} ta). Avval /unwatch bilan ba’zilarini olib tashlang.`,
+    WATCH_REMOVED: (list, n) => `🔕 Olib tashlandi: ${list}\nQoldi: ${n}`,
+    WATCH_NOT_IN: 'Bu tickerlar ro‘yxatingizda yo‘q. Ro‘yxat: /mylist',
+    WATCH_EMPTY: 'Kuzatuv ro‘yxatingiz bo‘sh.\nQo‘shish: /watch TTD — status o‘zgarsa xabar beraman.',
+    WATCH_LIST_HEADER: (n, max, date) => `🔔 Kuzatuv ro‘yxatingiz (${n}/${max})\n📅 Baza: ${date}`,
+    WATCH_LIST_FOOTER: 'Olib tashlash uchun pastdagi tugmani bosing yoki /unwatch TTD yozing.',
+    WATCH_PRIVATE_ONLY: 'Kuzatuv faqat bot bilan shaxsiy chatda ishlaydi.',
+    WATCH_ALERT_HEADER: (date) => `🔔 Kuzatuvingizdagi aksiyalar statusi o‘zgardi\n📅 Baza: ${date}`,
+    WATCH_ALERT_FOOTER: 'Ro‘yxatingiz: /mylist',
+    CB_ADDED: (t) => `🔔 ${t} kuzatuvga qo‘shildi`,
+    CB_REMOVED: (t) => `🔕 ${t} kuzatuvdan olindi`,
+    CB_ALREADY: (t) => `${t} allaqachon kuzatuvda`,
+
+    LANG_PROMPT: '🌐 Tilni tanlang / Выберите язык:',
+    LANG_SET: '✅ Til: o‘zbekcha',
+    LANG_GROUP_ADMIN: 'Guruh tilini faqat guruh adminlari o‘zgartira oladi.',
+
+    INLINE_BUTTON: 'Botni ochish',
+    INLINE_ALL: (n) => `📋 Hammasi (${n} ta)`,
+
+    COMMANDS: [
+      ['start', 'Botni ishga tushirish'],
+      ['check', 'Tickerni tekshirish: /check TTD'],
+      ['search', 'Kompaniya nomi bilan qidirish'],
+      ['watch', 'Kuzatuvga qo‘shish: /watch TTD'],
+      ['unwatch', 'Kuzatuvdan olib tashlash'],
+      ['mylist', 'Kuzatuv ro‘yxatim'],
+      ['lang', 'Til / Язык'],
+      ['help', 'Qanday ishlatish'],
+    ],
+    DESCRIPTION:
+      '🕌 Joiz Tekshiruv — AQSh aksiyalarining joizligini Islamicly ro‘yxati bo‘yicha tekshiradi.\n\n' +
+      'Ticker yoki kompaniya nomini yozing: TTD, $TTD, Apple',
+    SHORT_DESCRIPTION: 'AQSh aksiyalari joizligini Islamicly ro‘yxati bo‘yicha tekshirish',
+  }),
+
+  ru: Object.freeze({
+    START: (bot) =>
+      'Ассаламу алейкум! Добро пожаловать в бот Joiz Tekshiruv 🕌\n\n' +
+      'Напишите тикер или название компании — сразу скажу, халяль ли акция по списку Islamicly.\n\n' +
+      'Способы:\nTTD\n$TTD\n#TTD#\n/check TTD\nApple — название компании\n\n' +
+      'Несколько тикеров (до 10):\nTTD, AAPL, MSFT\n\n' +
+      '🔔 Отслеживание: /watch TTD — сообщу, если статус изменится. Ваш список: /mylist\n' +
+      (bot ? `💬 В любом чате: @${bot} TTD\n` : '') +
+      '🌐 Til / Язык: /lang',
+    NOT_FOUND_NOTE:
+      'Этого тикера нет в списке Islamicly.\n' +
+      'Это не значит, что акция не халяль — проверьте отдельно на islamicly.com.',
+    NOT_FOUND_NOTE_MANY:
+      '⚠️ Отсутствие в списке не значит «не халяль» — проверьте отдельно на islamicly.com.',
+    CONFLICT_NOTE: 'Этот тикер встречается в списке у двух компаний. Определите нужную по названию компании.',
+    TRADE_WARN:
+      '⚠️ По Islamicly — халяль, но акция не входит в список торгуемых (не прошла проверку Yahoo). ' +
+      'Ликвидность или возможность торговли могут быть ограничены. Проверьте сами перед покупкой.',
+    TRADE_WARN_MANY:
+      '⚠️ Халяль, но нет в списке торгуемых акций — возможность торговли может быть ограничена. ' +
+      'Проверьте сами перед покупкой.',
+    TRADE_SHORT: '⚠️ нет в списке торгуемых',
+    RESULT_HEADER: '📋 РЕЗУЛЬТАТ',
+    NAME_HEADER: '🔎 Найдено по названию:',
+    NO_TICKER: '❌ Тикер не найден. Например: TTD, $TTD, /check TTD или название компании: Apple',
+    TOO_MANY: () => `⚠️ Отправляйте не больше ${INPUT.MAX_TICKERS} тикеров в одном сообщении.`,
+    TEMP_ERROR: '⚠️ Временная ошибка. Попробуйте чуть позже.',
+    MINI_APP_BUTTON: '🔎 Открыть приложение',
+    DB_UPDATED: (meta) => '✅ Список обновлён\n' + `📅 Дата: ${databaseDate_(meta)}`,
+    SEARCH_USAGE: 'Напишите название компании: /search apple',
+    SEARCH_NONE: '❌ Компания с таким названием не найдена.',
+
+    WATCH_BTN: '🔔 Отслеживать',
+    UNWATCH_BTN: '🔕 Не отслеживать',
+    WATCH_USAGE: 'Добавить: /watch TTD AAPL\nУдалить: /unwatch TTD\nСписок: /mylist',
+    WATCH_ADDED: (list, n, max) =>
+      `🔔 Добавлено в отслеживание: ${list}\nВсего: ${n}/${max}. Если статус изменится, я сообщу.`,
+    WATCH_NOTHING_NEW: 'Эти тикеры уже в вашем списке. Список: /mylist',
+    WATCH_FULL: (max) => `⚠️ Список отслеживания заполнен (${max}). Сначала удалите часть через /unwatch.`,
+    WATCH_REMOVED: (list, n) => `🔕 Удалено: ${list}\nОсталось: ${n}`,
+    WATCH_NOT_IN: 'Этих тикеров нет в вашем списке. Список: /mylist',
+    WATCH_EMPTY: 'Ваш список отслеживания пуст.\nДобавить: /watch TTD — сообщу, если статус изменится.',
+    WATCH_LIST_HEADER: (n, max, date) => `🔔 Ваш список отслеживания (${n}/${max})\n📅 База: ${date}`,
+    WATCH_LIST_FOOTER: 'Чтобы удалить, нажмите кнопку ниже или напишите /unwatch TTD.',
+    WATCH_PRIVATE_ONLY: 'Отслеживание работает только в личном чате с ботом.',
+    WATCH_ALERT_HEADER: (date) => `🔔 Изменился статус акций из вашего списка\n📅 База: ${date}`,
+    WATCH_ALERT_FOOTER: 'Ваш список: /mylist',
+    CB_ADDED: (t) => `🔔 ${t} добавлен в отслеживание`,
+    CB_REMOVED: (t) => `🔕 ${t} удалён из отслеживания`,
+    CB_ALREADY: (t) => `${t} уже отслеживается`,
+
+    LANG_PROMPT: '🌐 Tilni tanlang / Выберите язык:',
+    LANG_SET: '✅ Язык: русский',
+    LANG_GROUP_ADMIN: 'Язык группы могут менять только админы группы.',
+
+    INLINE_BUTTON: 'Открыть бота',
+    INLINE_ALL: (n) => `📋 Все (${n})`,
+
+    COMMANDS: [
+      ['start', 'Запустить бота'],
+      ['check', 'Проверить тикер: /check TTD'],
+      ['search', 'Поиск по названию компании'],
+      ['watch', 'Отслеживать: /watch TTD'],
+      ['unwatch', 'Убрать из отслеживания'],
+      ['mylist', 'Мой список отслеживания'],
+      ['lang', 'Til / Язык'],
+      ['help', 'Как пользоваться'],
+    ],
+    DESCRIPTION:
+      '🕌 Joiz Tekshiruv — проверяет, халяль ли акции США, по списку Islamicly.\n\n' +
+      'Напишите тикер или название компании: TTD, $TTD, Apple',
+    SHORT_DESCRIPTION: 'Проверка акций США на халяль по списку Islamicly',
+  }),
+});
+
+function tx_(lang) {
+  return TEXTS[lang] || TEXTS.uz;
+}
+
+function statusWord_(status, lang) {
+  return (STATUS_WORDS[lang] || STATUS_WORDS.uz)[status];
+}
+
+/** Telegram app language -> bot language. */
+function defaultLang_(languageCode) {
+  return /^(ru|uk|be|kk)/i.test(String(languageCode || '')) ? 'ru' : 'uz';
+}
+
+function normalizeLang_(s) {
+  const l = String(s || '').toLowerCase().trim();
+  if (/^(ru|рус|rus)/.test(l)) return 'ru';
+  if (/^(uz|o‘z|o'z|oz|uzb|ўз)/.test(l)) return 'uz';
+  return null;
 }
 
 // ===== Telegram.gs =====
@@ -785,7 +1047,17 @@ function importDatabaseText_(text, tradable) {
   const before = statusMap_(readIndexFromSheet_());
   const meta = replaceStocks_(rows);
   const after = statusMap_(rebuildIndex_(false));
-  return { meta, skipped, extras, diff: Object.keys(before).length ? diffIndexes(before, after) : null };
+  const first = !Object.keys(before).length;
+  let watchChanged = 0;
+  if (!first) {
+    try {
+      watchChanged = queueWatchAlerts_(before, after);
+    } catch (err) {
+      // The database is already replaced; a failed alert queue must not hide that.
+      console.error('queueWatchAlerts_: ' + (err && err.stack ? err.stack : err));
+    }
+  }
+  return { meta, skipped, extras, watchChanged, diff: first ? null : diffIndexes(before, after) };
 }
 
 /**
@@ -857,11 +1129,59 @@ function applyDatabaseDate_(result, txtDate, tradable) {
 
 /* ---------- Functions called from the Mini App via google.script.run ---------- */
 
-/** Free text from the Mini App ("ttd aapl", "#TTD, AAPL#") -> results, same rules as a private chat. */
+/**
+ * Free text from the Mini App ("ttd aapl", "#TTD, AAPL#", "apple") -> results, same rules
+ * as a private chat: tickers first, a company-name search when none of them is listed.
+ */
 function checkText(text) {
-  const parsed = parseTickers(String(text || ''), 'private');
-  if (!parsed || parsed.error) return { results: [], error: parsed ? parsed.error : 'none' };
-  return { results: lookupTickers_(parsed.tickers) };
+  const src = String(text || '');
+  const parsed = parseTickers(src, 'private');
+  if (parsed && parsed.error === 'too_many') return { results: [], error: 'too_many' };
+  const results = parsed && parsed.tickers ? lookupTickers_(parsed.tickers) : [];
+  if (results.every((r) => r.status === STATUS.NOT_FOUND)) {
+    const named = searchByName_(src, 8);
+    if (named.length) {
+      recordStats_(named.map((r) => r.ticker));
+      return { results: named, byName: true };
+    }
+  }
+  if (!results.length) return { results: [], error: 'none' };
+  recordStats_(parsed.tickers);
+  return { results };
+}
+
+/**
+ * Company-name search over the whole list ("apple", "trade desk", "nvid"):
+ * up to `limit` resolved entries, best match first. Needs 3+ letters.
+ */
+function searchByName_(query, limit) {
+  if (nameQueryLength(query) < 3) return [];
+  const meta = indexMeta_();
+  const map = lettersMap_(meta.letters || []);
+  const best = {};
+  Object.keys(map).forEach((t) => {
+    map[t].forEach((v) => {
+      const s = nameScore(query, v.company);
+      if (s >= 50 && (!best[t] || s > best[t].s)) best[t] = { s, len: v.company.length };
+    });
+  });
+  const top = Object.keys(best)
+    .sort((a, b) => best[b].s - best[a].s || best[a].len - best[b].len || a.length - b.length || (a < b ? -1 : 1))
+    .slice(0, limit || 8);
+  return lookupTickers_(top);
+}
+
+/** Mini App suggestions: ticker prefix matches, then company-name matches. */
+function suggestTickers(query) {
+  const out = searchTickers(query);
+  if (out.length < 8 && nameQueryLength(query) >= 3) {
+    const seen = {};
+    out.forEach((r) => (seen[r.ticker] = true));
+    searchByName_(query, 8).forEach((r) => {
+      if (!seen[r.ticker] && out.length < 8) out.push({ ticker: r.ticker, status: r.status });
+    });
+  }
+  return out;
 }
 
 /** Prefix suggestions for the search box. */
@@ -881,9 +1201,148 @@ function getMeta() {
   return { total: meta.total, halal: meta.halal, notHalal: meta.notHalal, date: databaseDate_(meta) };
 }
 
+// ===== Users.gs =====
+
+/**
+ * Users sheet: ChatId | Type | Username | Name | FirstSeen | LastSeen | Status | Lang | Watch
+ *   Lang   'uz' | 'ru' (chat language; groups: set by group admins with /lang)
+ *   Watch  "TTD,AAPL" — watched tickers (private chats only)
+ *
+ * A chat record { row, lang, watch } is cached for 6 h (key u_<chatId>) so a
+ * message costs no sheet read; every write updates the cache.
+ */
+
+const USER_COL = Object.freeze({ STATUS: 7, LANG: 8, WATCH: 9 });
+const USER_HEADER = Object.freeze(['ChatId', 'Type', 'Username', 'Name', 'FirstSeen', 'LastSeen', 'Status', 'Lang', 'Watch']);
+
+let RECORD_MEMO_ = {};
+
+function recordKey_(chatId) {
+  return 'u_' + chatId;
+}
+
+/** { row, lang, watch: [] } of a chat; row 0 = not in the sheet yet. */
+function chatRecord_(chatId) {
+  const id = String(chatId);
+  if (RECORD_MEMO_[id]) return RECORD_MEMO_[id];
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get(recordKey_(id));
+  if (hit) return (RECORD_MEMO_[id] = JSON.parse(hit));
+
+  const sh = getSheet_(SHEETS.USERS);
+  const found = sh.getRange('A:A').createTextFinder(id).matchEntireCell(true).findNext();
+  let rec = { row: 0, lang: '', watch: [] };
+  if (found) {
+    const row = found.getRow();
+    const v = sh.getRange(row, USER_COL.LANG, 1, 2).getValues()[0];
+    rec = { row, lang: normalizeLang_(v[0]) || '', watch: splitWatch_(v[1]) };
+  }
+  putRecord_(id, rec);
+  return rec;
+}
+
+function putRecord_(chatId, rec) {
+  RECORD_MEMO_[String(chatId)] = rec;
+  CacheService.getScriptCache().put(recordKey_(chatId), JSON.stringify(rec), LIMITS.CACHE_TTL);
+}
+
+function splitWatch_(s) {
+  return String(s || '').split(/[\s,;]+/).map(normalizeTicker).filter(Boolean);
+}
+
+/** Language for answering in this chat. */
+function langFor_(chat, from) {
+  const rec = chatRecord_(chat.id);
+  if (rec.lang) return rec.lang;
+  return chat.type === 'private' ? defaultLang_(from && from.language_code) : 'uz';
+}
+
+/** Language of a Telegram user (inline queries, callbacks) — their private chat setting if any. */
+function userLang_(from) {
+  try {
+    const rec = chatRecord_(from.id);
+    if (rec.lang) return rec.lang;
+  } catch (err) {
+    console.warn('userLang_: ' + err);
+  }
+  return defaultLang_(from && from.language_code);
+}
+
+/** The chat's sheet row, created when missing. Returns the record. */
+function upsertChat_(chat, from) {
+  const rec = chatRecord_(chat.id);
+  if (rec.row) return rec;
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    // Someone may have added the row while we waited.
+    delete RECORD_MEMO_[String(chat.id)];
+    CacheService.getScriptCache().remove(recordKey_(chat.id));
+    const again = chatRecord_(chat.id);
+    if (again.row) return again;
+
+    const sh = getSheet_(SHEETS.USERS);
+    ensureUserColumns_(sh);
+    const isPrivate = chat.type === 'private';
+    const username = chat.username || (isPrivate && from ? from.username : '') || '';
+    const name = isPrivate ? [chat.first_name, chat.last_name].filter(Boolean).join(' ') : chat.title || '';
+    const lang = isPrivate ? defaultLang_(from && from.language_code) : 'uz';
+    const now = new Date();
+    sh.appendRow([String(chat.id), chat.type, username ? '@' + username : '', name, now, now, 'active', lang, '']);
+    const created = { row: sh.getLastRow(), lang, watch: [] };
+    putRecord_(chat.id, created);
+    return created;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Header and text format of the Lang / Watch columns (sheets created before them). */
+function ensureUserColumns_(sh) {
+  if (String(sh.getRange(1, USER_COL.LANG).getValue()) === 'Lang') return;
+  sh.getRange(1, USER_COL.LANG, 1, 2).setValues([['Lang', 'Watch']]).setFontWeight('bold');
+  // "TRUE" or "NAN" as a ticker must stay text.
+  sh.getRange(1, USER_COL.LANG, sh.getMaxRows(), 2).setNumberFormat('@');
+}
+
+function setChatLang_(chat, from, lang) {
+  const rec = upsertChat_(chat, from);
+  getSheet_(SHEETS.USERS).getRange(rec.row, USER_COL.LANG).setValue(lang);
+  putRecord_(chat.id, Object.assign({}, rec, { lang }));
+}
+
+function setWatch_(chat, from, list) {
+  const rec = upsertChat_(chat, from);
+  const sh = getSheet_(SHEETS.USERS);
+  ensureUserColumns_(sh);
+  sh.getRange(rec.row, USER_COL.WATCH).setValue(list.join(','));
+  putRecord_(chat.id, Object.assign({}, rec, { watch: list.slice() }));
+}
+
+/**
+ * Registers the chat (first contact) and refreshes LastSeen / Status at most once
+ * per 6 h per chat. Runs after the reply so the user never waits for it.
+ */
+function rememberChat_(chat, from) {
+  if (!chat) return;
+  try {
+    const cache = CacheService.getScriptCache();
+    const key = 'seen_' + chat.id;
+    if (cache.get(key)) return;
+    cache.put(key, '1', LIMITS.CACHE_TTL);
+
+    const known = chatRecord_(chat.id).row;
+    const rec = upsertChat_(chat, from);
+    if (known) getSheet_(SHEETS.USERS).getRange(rec.row, 6, 1, 2).setValues([[new Date(), 'active']]);
+  } catch (err) {
+    console.warn('rememberChat_ failed: ' + err);
+  }
+}
+
 // ===== Handlers.gs =====
 
-/** Update routing for private chats and groups. */
+/** Update routing for private chats, groups, inline queries and buttons. */
 
 function handleUpdate_(update) {
   if (update.message) {
@@ -896,12 +1355,24 @@ function handleUpdate_(update) {
       console.error(err && err.stack ? err.stack : err);
       if (addressedToBot_(msg)) {
         try {
-          sendMessage_(msg.chat.id, TEXT.TEMP_ERROR, { replyTo: msg.message_id });
+          sendMessage_(msg.chat.id, tx_(safeLang_(msg)).TEMP_ERROR, { replyTo: msg.message_id });
         } catch (ignored) { /* nothing else to do */ }
       }
     }
+  } else if (update.inline_query) {
+    handleInlineQuery_(update.inline_query);
+  } else if (update.callback_query) {
+    handleCallback_(update.callback_query);
   } else if (update.my_chat_member) {
     rememberChat_(update.my_chat_member.chat, update.my_chat_member.from);
+  }
+}
+
+function safeLang_(msg) {
+  try {
+    return langFor_(msg.chat, msg.from);
+  } catch (err) {
+    return defaultLang_(msg.from && msg.from.language_code);
   }
 }
 
@@ -929,6 +1400,8 @@ function handleMessage_(msg) {
     importCsvDocument_(msg);
     return;
   }
+  // A message posted through this bot's inline mode is already an answer.
+  if (msg.via_bot) return;
 
   const text = msg.text || '';
   if (!text) return;
@@ -940,53 +1413,89 @@ function handleMessage_(msg) {
     // or a reply to it is a direct request and is read like a private message.
     const direct = isPrivate || talksToBot_(msg, text);
     const parsed = parseTickers(text, direct ? 'private' : 'group');
-    if (parsed) answerParsed_(msg, parsed);
+    if (parsed) answerParsed_(msg, parsed, { direct, text });
+    else if (direct) answerByName_(msg, text, true);
   }
 
   // Bookkeeping after the reply so the user doesn't wait for sheet writes.
   rememberChat_(chat, msg.from);
 }
 
-/** Sends the result (or the input error) as a reply to the user's message. */
-function answerParsed_(msg, parsed) {
+/**
+ * Sends the result (or the input error) as a reply to the user's message.
+ * opts.direct: private chat / mention — a miss falls back to a company-name search.
+ */
+function answerParsed_(msg, parsed, opts) {
+  const o = opts || {};
   const replyTo = msg.message_id;
   if (parsed.error === 'too_many') {
-    sendMessage_(msg.chat.id, TEXT.TOO_MANY(), { replyTo });
+    sendMessage_(msg.chat.id, tx_(langFor_(msg.chat, msg.from)).TOO_MANY(), { replyTo });
     return;
   }
   if (parsed.error) {
-    sendMessage_(msg.chat.id, TEXT.NO_TICKER, { replyTo });
+    if (!(o.direct && answerByName_(msg, o.text || '', false))) {
+      sendMessage_(msg.chat.id, tx_(langFor_(msg.chat, msg.from)).NO_TICKER, { replyTo });
+    }
     return;
   }
   const results = lookupTickers_(parsed.tickers);
+  const missing = results.every((r) => r.status === STATUS.NOT_FOUND);
   // Soft group formats ("TTD", "#uamy"): stay silent unless something was found,
   // so a word that merely looks like a ticker doesn't get a reply.
-  if (parsed.soft && results.every((r) => r.status === STATUS.NOT_FOUND)) return;
-  sendMessage_(msg.chat.id, formatResults_(results), { replyTo });
-  recordStats_(results.length);
+  if (parsed.soft && missing) return;
+  // "apple", "trade desk": look like tickers but are company names.
+  if (o.direct && missing && answerByName_(msg, o.text || '', false)) return;
+
+  const lang = langFor_(msg.chat, msg.from);
+  const keyboard = msg.chat.type === 'private' && results.length === 1
+    ? watchKeyboard_(msg.chat, results[0].ticker, lang)
+    : null;
+  sendMessage_(msg.chat.id, formatResults_(results, lang), { replyTo, keyboard });
+  recordStats_(parsed.tickers);
+}
+
+/**
+ * Company-name search for a direct message. Sends the matches and returns true;
+ * returns false (and sends nothing) when nothing matched, unless `reportNone`.
+ */
+function answerByName_(msg, text, reportNone) {
+  const hits = nameQueryLength(text) >= 3 ? searchByName_(text, 8) : [];
+  const lang = langFor_(msg.chat, msg.from);
+  if (!hits.length) {
+    if (reportNone) sendMessage_(msg.chat.id, tx_(lang).NO_TICKER, { replyTo: msg.message_id });
+    return false;
+  }
+  const keyboard = msg.chat.type === 'private' && hits.length === 1
+    ? watchKeyboard_(msg.chat, hits[0].ticker, lang)
+    : null;
+  sendMessage_(msg.chat.id, formatResults_(hits, lang, tx_(lang).NAME_HEADER), { replyTo: msg.message_id, keyboard });
+  recordStats_(hits.map((h) => h.ticker));
+  return true;
 }
 
 /**
  * One ticker:
  *   ✅ TTD — JOIZ            ⚠️ XYZ — RO‘YXATDA YO‘Q          ⚠️ DOW — 2 XIL KOMPANIYA
  *   Trade Desk Inc           (explanation)                    ✅ Dow Chemical Co — JOIZ ...
- * Several: "📋 NATIJA" + "✅ TTD — JOIZ · Trade Desk Inc" per line.
- * A JOIZ ticker that is not in the tradable list keeps its JOIZ answer and gets TEXT.TRADE_WARN
- * (one ticker) or a ⚠️ after the answer plus one TEXT.TRADE_WARN_MANY note (several).
+ * Several (or a `header` is given): header + "✅ TTD — JOIZ · Trade Desk Inc" per line.
+ * A JOIZ ticker that is not in the tradable list keeps its JOIZ answer and gets TRADE_WARN
+ * (one ticker) or a ⚠️ after the answer plus one TRADE_WARN_MANY note (several).
  */
-function formatResults_(results) {
-  const head = (r) => `${STATUS_ICON[r.status]} ${escapeHtml_(r.ticker)} — ${STATUS_WORD[r.status]}`;
+function formatResults_(results, lang, header) {
+  const T = tx_(lang);
+  const word = (s) => statusWord_(s, lang);
+  const head = (r) => `${STATUS_ICON[r.status]} ${escapeHtml_(r.ticker)} — ${word(r.status)}`;
   const variantLines = (r, indent) =>
-    r.variants.map((v) => `${indent}${STATUS_ICON[v.status]} ${escapeHtml_(v.company || '—')} — ${STATUS_WORD[v.status]}`);
+    r.variants.map((v) => `${indent}${STATUS_ICON[v.status]} ${escapeHtml_(v.company || '—')} — ${word(v.status)}`);
 
-  if (results.length === 1) {
+  if (results.length === 1 && !header) {
     const r = results[0];
-    if (r.status === STATUS.NOT_FOUND) return head(r) + '\n\n' + TEXT.NOT_FOUND_NOTE;
+    if (r.status === STATUS.NOT_FOUND) return head(r) + '\n\n' + T.NOT_FOUND_NOTE;
     if (r.status === STATUS.CONFLICT) {
-      return [head(r)].concat(variantLines(r, '')).join('\n') + '\n\n' + TEXT.CONFLICT_NOTE;
+      return [head(r)].concat(variantLines(r, '')).join('\n') + '\n\n' + T.CONFLICT_NOTE;
     }
     const one = r.company ? head(r) + '\n' + escapeHtml_(r.company) : head(r);
-    return notTradable_(r) ? one + '\n\n' + TEXT.TRADE_WARN : one;
+    return notTradable_(r) ? one + '\n\n' + T.TRADE_WARN : one;
   }
 
   const lines = [];
@@ -997,9 +1506,9 @@ function formatResults_(results) {
       lines.push(r.company ? `${h} · ${escapeHtml_(r.company)}` : h);
     }
   });
-  let html = TEXT.RESULT_HEADER + '\n\n' + lines.join('\n');
-  if (results.some((r) => r.status === STATUS.NOT_FOUND)) html += '\n\n' + TEXT.NOT_FOUND_NOTE_MANY;
-  if (results.some(notTradable_)) html += '\n\n' + TEXT.TRADE_WARN_MANY;
+  let html = (header || T.RESULT_HEADER) + '\n\n' + lines.join('\n');
+  if (results.some((r) => r.status === STATUS.NOT_FOUND)) html += '\n\n' + T.NOT_FOUND_NOTE_MANY;
+  if (results.some(notTradable_)) html += '\n\n' + T.TRADE_WARN_MANY;
   return html;
 }
 
@@ -1019,12 +1528,35 @@ function handleCommand_(msg, text, isPrivate) {
 
   switch (command) {
     case 'start':
-    case 'help':
-      sendMessage_(chatId, TEXT.START, { replyTo: isPrivate ? null : replyTo, keyboard: miniAppKeyboard_(isPrivate) });
+    case 'help': {
+      const lang = langFor_(msg.chat, msg.from);
+      sendMessage_(chatId, tx_(lang).START(me), {
+        replyTo: isPrivate ? null : replyTo,
+        keyboard: miniAppKeyboard_(isPrivate, lang),
+      });
       return;
+    }
     case 'check':
       // /check accepts plain tickers in groups too: the command itself is the request.
-      answerParsed_(msg, parseTickers(args, 'private') || { error: 'none' });
+      answerParsed_(msg, parseTickers(args, 'private') || { error: 'none' }, { direct: true, text: args });
+      return;
+    case 'search':
+    case 'qidir':
+    case 'poisk': {
+      const T = tx_(langFor_(msg.chat, msg.from));
+      if (!args) sendMessage_(chatId, T.SEARCH_USAGE, { replyTo });
+      else if (!answerByName_(msg, args, false)) sendMessage_(chatId, T.SEARCH_NONE, { replyTo });
+      return;
+    }
+    case 'watch':
+    case 'unwatch':
+    case 'mylist':
+      handleWatchCommand_(msg, command, args);
+      return;
+    case 'lang':
+    case 'til':
+    case 'language':
+      handleLangCommand_(msg, args);
       return;
     case 'id':
       sendMessage_(chatId, `🆔 User ID: <code>${msg.from.id}</code>\n💬 Chat ID: <code>${chatId}</code>`, { replyTo });
@@ -1034,16 +1566,59 @@ function handleCommand_(msg, text, isPrivate) {
   }
 }
 
-/** Counters for /stats: requests answered and tickers checked. */
-function recordStats_(tickerCount) {
+/* --------------------------------- Language --------------------------------- */
+
+function handleLangCommand_(msg, args) {
+  const chat = msg.chat;
+  const lang = langFor_(chat, msg.from);
+  if (chat.type !== 'private' && !isChatAdmin_(chat.id, msg.from.id)) {
+    sendMessage_(chat.id, tx_(lang).LANG_GROUP_ADMIN, { replyTo: msg.message_id });
+    return;
+  }
+  const wanted = normalizeLang_(args);
+  if (wanted) {
+    setChatLang_(chat, msg.from, wanted);
+    sendMessage_(chat.id, tx_(wanted).LANG_SET, { replyTo: msg.message_id });
+    return;
+  }
+  sendMessage_(chat.id, tx_(lang).LANG_PROMPT, { replyTo: msg.message_id, keyboard: LANG_KEYBOARD_ });
+}
+
+const LANG_KEYBOARD_ = Object.freeze([[
+  { text: '🇺🇿 O‘zbekcha', callback_data: 'l:uz' },
+  { text: '🇷🇺 Русский', callback_data: 'l:ru' },
+]]);
+
+function isChatAdmin_(chatId, userId) {
+  const res = tg_('getChatMember', { chat_id: chatId, user_id: userId });
+  return !!(res.ok && ['creator', 'administrator'].indexOf(res.result.status) !== -1);
+}
+
+/* ---------------------------------- Stats ----------------------------------- */
+
+/**
+ * Counters for /stats and /top: requests, tickers checked, and how often each
+ * ticker was asked (this week, last week, all time; the rarest are dropped).
+ */
+function recordStats_(tickers) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(3000)) return; // never delay the webhook for a counter
   try {
     const props = PropertiesService.getScriptProperties();
     const stats = JSON.parse(props.getProperty('STATS') || '{"requests":0,"tickers":0}');
     stats.requests++;
-    stats.tickers += tickerCount;
-    props.setProperty('STATS', JSON.stringify(stats));
+    stats.tickers += tickers.length;
+
+    const week = isoWeek(new Date());
+    let cur = JSON.parse(props.getProperty('TOP_WEEK') || '{"w":"","c":{}}');
+    if (cur.w !== week) {
+      if (cur.w) props.setProperty('TOP_PREV', JSON.stringify(cur));
+      cur = { w: week, c: {} };
+    }
+    cur.c = bumpCounts(cur.c, tickers, LIMITS.TOP_CAP);
+    const all = bumpCounts(JSON.parse(props.getProperty('TOP_ALL') || '{}'), tickers, LIMITS.TOP_CAP);
+
+    props.setProperties({ STATS: JSON.stringify(stats), TOP_WEEK: JSON.stringify(cur), TOP_ALL: JSON.stringify(all) });
   } catch (err) {
     console.warn('recordStats_ failed: ' + err);
   } finally {
@@ -1056,43 +1631,307 @@ function readStats_() {
 }
 
 /** web_app buttons only work in private chats; groups get a plain link. */
-function miniAppKeyboard_(isPrivate) {
+function miniAppKeyboard_(isPrivate, lang) {
   const url = webAppUrl_();
   if (!url) return null;
-  const button = isPrivate
-    ? { text: TEXT.MINI_APP_BUTTON, web_app: { url } }
-    : { text: TEXT.MINI_APP_BUTTON, url };
+  const text = tx_(lang).MINI_APP_BUTTON;
+  const button = isPrivate ? { text, web_app: { url } } : { text, url };
   return [[button]];
 }
 
-/**
- * Users sheet: ChatId | Type | Username | Name | FirstSeen | LastSeen | Status
- * A 6 h cache flag keeps this to one sheet lookup per chat per 6 h.
- */
-function rememberChat_(chat, from) {
-  if (!chat) return;
-  try {
-    const cache = CacheService.getScriptCache();
-    const key = 'seen_' + chat.id;
-    if (cache.get(key)) return;
-    cache.put(key, '1', LIMITS.CACHE_TTL);
+// ===== Watch.gs =====
 
-    const sh = getSheet_(SHEETS.USERS);
-    const now = new Date();
-    const found = sh.getRange('A:A').createTextFinder(String(chat.id)).matchEntireCell(true).findNext();
-    if (found) {
-      sh.getRange(found.getRow(), 6, 1, 2).setValues([[now, 'active']]);
+/**
+ * Watch list (private chats): /watch TTD AAPL, /unwatch TTD, /mylist and the
+ * 🔔 button under a single-ticker answer. When an import changes the status of
+ * a watched ticker, the user gets one message with every change (queueWatchAlerts_,
+ * sent by the queue runner in Admin.gs).
+ *
+ * Button data: w:TTD add · u:TTD remove (both toggle the button) ·
+ *              r:TTD remove from the /mylist message · l:uz / l:ru language.
+ */
+
+function handleWatchCommand_(msg, command, args) {
+  const chat = msg.chat;
+  const lang = langFor_(chat, msg.from);
+  const T = tx_(lang);
+  const replyTo = msg.message_id;
+  if (chat.type !== 'private') {
+    sendMessage_(chat.id, T.WATCH_PRIVATE_ONLY, { replyTo });
+    return;
+  }
+  const current = chatRecord_(chat.id).watch.slice();
+
+  if (command === 'mylist') {
+    const view = watchListView_(current, lang);
+    sendMessage_(chat.id, view.html, { keyboard: view.keyboard });
+    return;
+  }
+
+  if (command === 'unwatch' && /^(all|hammasi|hammasini|все|всё)$/i.test(args)) {
+    setWatch_(chat, msg.from, []);
+    sendMessage_(chat.id, T.WATCH_REMOVED(current.join(', ') || '—', 0), { replyTo });
+    return;
+  }
+
+  const parsed = args ? parseTickers(args, 'private') : null;
+  if (!parsed || parsed.error) {
+    sendMessage_(chat.id, parsed && parsed.error === 'too_many' ? T.TOO_MANY() : T.WATCH_USAGE, { replyTo });
+    return;
+  }
+
+  if (command === 'watch') {
+    const fresh = parsed.tickers.filter((t) => current.indexOf(t) === -1);
+    if (!fresh.length) {
+      sendMessage_(chat.id, T.WATCH_NOTHING_NEW, { replyTo });
       return;
     }
-    const isPrivate = chat.type === 'private';
-    const username = chat.username || (isPrivate && from ? from.username : '') || '';
-    const name = isPrivate
-      ? [chat.first_name, chat.last_name].filter(Boolean).join(' ')
-      : chat.title || '';
-    sh.appendRow([String(chat.id), chat.type, username ? '@' + username : '', name, now, now, 'active']);
-  } catch (err) {
-    console.warn('rememberChat_ failed: ' + err);
+    if (current.length + fresh.length > LIMITS.WATCH_MAX) {
+      sendMessage_(chat.id, T.WATCH_FULL(LIMITS.WATCH_MAX), { replyTo });
+      return;
+    }
+    const next = current.concat(fresh);
+    setWatch_(chat, msg.from, next);
+    sendMessage_(chat.id, T.WATCH_ADDED(fresh.join(', '), next.length, LIMITS.WATCH_MAX), { replyTo });
+    return;
   }
+
+  // unwatch
+  const gone = parsed.tickers.filter((t) => current.indexOf(t) !== -1);
+  if (!gone.length) {
+    sendMessage_(chat.id, T.WATCH_NOT_IN, { replyTo });
+    return;
+  }
+  const next = current.filter((t) => gone.indexOf(t) === -1);
+  setWatch_(chat, msg.from, next);
+  sendMessage_(chat.id, T.WATCH_REMOVED(gone.join(', '), next.length), { replyTo });
+}
+
+/** 🔔 / 🔕 button for one ticker, depending on whether it is watched. */
+function watchKeyboard_(chat, ticker, lang) {
+  const watched = chatRecord_(chat.id).watch.indexOf(ticker) !== -1;
+  return toggleKeyboard_(ticker, watched, lang);
+}
+
+function toggleKeyboard_(ticker, watched, lang) {
+  const T = tx_(lang);
+  return [[watched
+    ? { text: T.UNWATCH_BTN, callback_data: 'u:' + ticker }
+    : { text: T.WATCH_BTN, callback_data: 'w:' + ticker }]];
+}
+
+/** /mylist message: statuses of the watched tickers + a ❌ button per ticker. */
+function watchListView_(list, lang) {
+  const T = tx_(lang);
+  if (!list.length) return { html: T.WATCH_EMPTY, keyboard: null };
+  const results = lookupTickers_(list);
+  const lines = results.map((r) => {
+    const h = `${STATUS_ICON[r.status]} ${escapeHtml_(r.ticker)} — ${statusWord_(r.status, lang)}${notTradable_(r) ? ' ⚠️' : ''}`;
+    return r.company ? `${h} · ${escapeHtml_(r.company)}` : h;
+  });
+  const keyboard = [];
+  for (let i = 0; i < list.length; i += 3) {
+    keyboard.push(list.slice(i, i + 3).map((t) => ({ text: '❌ ' + t, callback_data: 'r:' + t })));
+  }
+  const html = T.WATCH_LIST_HEADER(list.length, LIMITS.WATCH_MAX, databaseDate_(indexMeta_())) +
+    '\n\n' + lines.join('\n') + '\n\n' + T.WATCH_LIST_FOOTER;
+  return { html, keyboard };
+}
+
+/* ---------------------------------- Buttons ---------------------------------- */
+
+function handleCallback_(cb) {
+  const m = String(cb.data || '').match(/^([wurl]):([A-Za-z.]{1,8})$/);
+  const msg = cb.message;
+  if (!m || !msg) {
+    tg_('answerCallbackQuery', { callback_query_id: cb.id });
+    return;
+  }
+  const action = m[1];
+  const chat = msg.chat;
+
+  if (action === 'l') {
+    const wanted = normalizeLang_(m[2]);
+    if (!wanted || (chat.type !== 'private' && !isChatAdmin_(chat.id, cb.from.id))) {
+      tg_('answerCallbackQuery', { callback_query_id: cb.id, text: tx_(userLang_(cb.from)).LANG_GROUP_ADMIN, show_alert: true });
+      return;
+    }
+    setChatLang_(chat, cb.from, wanted);
+    tg_('answerCallbackQuery', { callback_query_id: cb.id, text: tx_(wanted).LANG_SET });
+    tg_('editMessageText', { chat_id: chat.id, message_id: msg.message_id, text: tx_(wanted).LANG_SET });
+    return;
+  }
+
+  // Watch buttons exist only in private chats (chat id == user id).
+  const ticker = normalizeTicker(m[2]);
+  if (chat.type !== 'private' || !ticker) {
+    tg_('answerCallbackQuery', { callback_query_id: cb.id });
+    return;
+  }
+  const lang = langFor_(chat, cb.from);
+  const T = tx_(lang);
+  const current = chatRecord_(chat.id).watch.slice();
+  const has = current.indexOf(ticker) !== -1;
+
+  if (action === 'w') {
+    if (has) {
+      tg_('answerCallbackQuery', { callback_query_id: cb.id, text: T.CB_ALREADY(ticker) });
+    } else if (current.length >= LIMITS.WATCH_MAX) {
+      tg_('answerCallbackQuery', { callback_query_id: cb.id, text: T.WATCH_FULL(LIMITS.WATCH_MAX), show_alert: true });
+      return;
+    } else {
+      setWatch_(chat, cb.from, current.concat([ticker]));
+      tg_('answerCallbackQuery', { callback_query_id: cb.id, text: T.CB_ADDED(ticker) });
+    }
+    editKeyboard_(chat.id, msg.message_id, toggleKeyboard_(ticker, true, lang));
+    return;
+  }
+
+  const next = current.filter((t) => t !== ticker);
+  if (has) setWatch_(chat, cb.from, next);
+  tg_('answerCallbackQuery', { callback_query_id: cb.id, text: T.CB_REMOVED(ticker) });
+  if (action === 'u') {
+    editKeyboard_(chat.id, msg.message_id, toggleKeyboard_(ticker, false, lang));
+  } else {
+    const view = watchListView_(next, lang);
+    tg_('editMessageText', {
+      chat_id: chat.id,
+      message_id: msg.message_id,
+      text: view.html,
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+      reply_markup: { inline_keyboard: view.keyboard || [] },
+    });
+  }
+}
+
+function editKeyboard_(chatId, messageId, keyboard) {
+  tg_('editMessageReplyMarkup', { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: keyboard } });
+}
+
+/* ---------------------------------- Alerts ----------------------------------- */
+
+/**
+ * Called after an import with the old and new { TICKER: STATUS } maps. Finds the
+ * watched tickers whose status changed and queues the WATCH_JOB (only those
+ * changes are stored, so the property stays small). Returns the number of changes.
+ */
+function queueWatchAlerts_(before, after) {
+  const sh = getSheet_(SHEETS.USERS);
+  if (sh.getLastRow() < 2 || sh.getMaxColumns() < USER_COL.WATCH) return 0;
+  const watched = {};
+  sh.getRange(2, USER_COL.WATCH, sh.getLastRow() - 1, 1).getValues().forEach((r) => {
+    splitWatch_(r[0]).forEach((t) => (watched[t] = true));
+  });
+  const changes = watchChanges(before, after, Object.keys(watched));
+  if (!Object.keys(changes).length) return 0;
+
+  const props = PropertiesService.getScriptProperties();
+  const old = props.getProperty('WATCH_JOB');
+  if (old) {
+    // An earlier alert run is still going: send everything again with both changes merged.
+    const prev = JSON.parse(old).changes;
+    Object.keys(prev).forEach((t) => {
+      if (changes[t]) changes[t][0] = prev[t][0];
+      else changes[t] = prev[t];
+    });
+  }
+  // The date is read when the alerts are sent: DATABASE_DATE is updated right after the import.
+  props.setProperty('WATCH_JOB', JSON.stringify({ changes, offset: 0, sent: 0, failed: 0, blocked: 0 }));
+  scheduleQueue_();
+  return Object.keys(changes).length;
+}
+
+/** Alert text for one user, or null when none of their tickers changed. */
+function formatWatchAlert_(changes, watch, lang, date) {
+  const T = tx_(lang);
+  const lines = watch.filter((t) => changes[t]).map((t) => {
+    const o = WATCH_STATUS_[changes[t][0]];
+    const n = WATCH_STATUS_[changes[t][1]];
+    return `${STATUS_ICON[n]} ${escapeHtml_(t)}: ${statusWord_(o, lang)} → ${statusWord_(n, lang)}`;
+  });
+  if (!lines.length) return null;
+  return T.WATCH_ALERT_HEADER(date) + '\n\n' + lines.join('\n') + '\n\n' + T.WATCH_ALERT_FOOTER;
+}
+
+// ===== Inline.gs =====
+
+/**
+ * Inline mode: "@Islamiclybot TTD" (or "@Islamiclybot apple") in any chat shows
+ * the answers as a list; the chosen one is posted into that chat.
+ * Needs inline mode switched on in @BotFather (/setinline) and 'inline_query'
+ * in the webhook's allowed_updates (setWebhook_).
+ */
+
+function handleInlineQuery_(q) {
+  const lang = userLang_(q.from);
+  const T = tx_(lang);
+  const results = inlineResults_(String(q.query || '').trim());
+
+  const articles = results.slice(0, 10).map((r) => inlineArticle_(r, lang));
+  if (results.length > 1 && results.length <= INPUT.MAX_TICKERS && results.every((r) => r.exact)) {
+    // Several tickers typed: one more item that posts them all in one message.
+    articles.unshift({
+      type: 'article',
+      id: 'all-' + results.map((r) => r.ticker).join('-').slice(0, 50),
+      title: T.INLINE_ALL(results.length),
+      description: results.map((r) => `${STATUS_ICON[r.status]} ${r.ticker}`).join('  '),
+      input_message_content: htmlContent_(formatResults_(results, lang)),
+    });
+  }
+  tg_('answerInlineQuery', {
+    inline_query_id: q.id,
+    results: articles,
+    cache_time: 300,
+    is_personal: true, // the answer language follows the user
+    button: { text: T.INLINE_BUTTON, start_parameter: 'inline' },
+  });
+}
+
+/**
+ * Typed tickers (exact: true) when at least one is listed; otherwise prefix matches
+ * ("NVD" -> NVDA) and company-name matches ("apple"), or the "not in the list" answers.
+ */
+function inlineResults_(text) {
+  if (!text) return [];
+  const parsed = parseTickers(text, 'private');
+  const exact = parsed && parsed.tickers ? lookupTickers_(parsed.tickers).map((r) => Object.assign(r, { exact: true })) : [];
+  if (exact.some((r) => r.status !== STATUS.NOT_FOUND)) return exact;
+
+  const word = text.replace(/^[$#]+/, '');
+  const prefix = /^[A-Za-z][A-Za-z.]{0,5}$/.test(word) ? lookupTickers_(searchTickers(word).map((s) => s.ticker)) : [];
+  const named = nameQueryLength(text) >= 3 ? searchByName_(text, 8) : [];
+
+  const seen = {};
+  exact.forEach((r) => (seen[r.ticker] = true));
+  const merged = [];
+  prefix.concat(named).forEach((r) => {
+    if (!seen[r.ticker]) {
+      seen[r.ticker] = true;
+      merged.push(r);
+    }
+  });
+  // Prefix or name matches mean the user is still typing ("DO" -> DOW) or typed a
+  // name ("apple"): show those. With no match at all, "not in the list" is the answer.
+  return merged.length ? merged.slice(0, 10) : exact.slice(0, 10);
+}
+
+function inlineArticle_(r, lang) {
+  const T = tx_(lang);
+  const desc = r.status === STATUS.CONFLICT
+    ? r.variants.map((v) => v.company).join(' / ')
+    : [r.company, notTradable_(r) ? T.TRADE_SHORT : ''].filter(Boolean).join(' · ');
+  return {
+    type: 'article',
+    id: r.ticker,
+    title: `${STATUS_ICON[r.status]} ${r.ticker} — ${statusWord_(r.status, lang)}`,
+    description: desc || ' ',
+    input_message_content: htmlContent_(formatResults_([r], lang)),
+  };
+}
+
+function htmlContent_(html) {
+  return { message_text: html, parse_mode: 'HTML', link_preview_options: { is_disabled: true } };
 }
 
 // ===== Admin.gs =====
@@ -1105,9 +1944,11 @@ function rememberChat_(chat, from) {
  *   /stats              database size, request counters, users
  *   /update             /reload + send the "Ro‘yxat yangilandi" notice to everyone
  *                       (not when the two files carry different dates)
+ *   /top                most asked tickers: this week, last week, all time, not in the list
  *   /broadcast <text>   send a message (HTML allowed) to all users and groups
- *   /cancel             stop a running broadcast
+ *   /cancel             stop a running broadcast and watch alerts
  *   send a .txt/.csv    replace the database without Drive
+ * Admin replies are in Uzbek; what users receive follows their language (I18n.gs).
  */
 
 function handleAdminCommand_(command, args, msg) {
@@ -1126,7 +1967,7 @@ function handleAdminCommand_(command, args, msg) {
         return;
       }
       // The change report is for the admin only; /update broadcasts just the summary.
-      sendMessage_(chatId, TEXT.DB_UPDATED(result.meta) + formatSources_(result) + formatDiff_(result), { replyTo });
+      sendMessage_(chatId, tx_('uz').DB_UPDATED(result.meta) + formatSources_(result) + formatDiff_(result), { replyTo });
       if (command === 'update') {
         if (result.dates && result.dates.mismatch) {
           sendMessage_(chatId,
@@ -1134,7 +1975,7 @@ function handleAdminCommand_(command, args, msg) {
             '(ID o‘zgarmaydi, nomidagi sana ham yangilansin) va /update ni qayta yuboring.',
             { replyTo });
         } else {
-          startBroadcast_(TEXT.DB_UPDATED(result.meta), chatId, replyTo);
+          startBroadcast_(dbUpdatedTexts_(result.meta), chatId, replyTo);
         }
       }
       return;
@@ -1166,21 +2007,29 @@ function handleAdminCommand_(command, args, msg) {
         (meta.conflict ? `2 xil kompaniyali: ${meta.conflict}\n` : '') +
         `Jami so‘rovlar: ${stats.requests}\n` +
         `Tekshirilgan tickerlar: ${stats.tickers}\n\n` +
-        `Foydalanuvchilar: ${users.private}\nGuruhlar: ${users.groups}\nBloklagan: ${users.blocked}`,
+        `Foydalanuvchilar: ${users.private} (rus tilida: ${users.ru})\nGuruhlar: ${users.groups}\n` +
+        `Bloklagan: ${users.blocked}\nKuzatuv ro‘yxati borlar: ${users.watchers} (jami ${users.watched} ticker)\n\n` +
+        'Eng ko‘p so‘ralganlar: /top',
         { replyTo });
       return;
     }
+    case 'top':
+      sendMessage_(chatId, formatTop_(), { replyTo });
+      return;
     case 'broadcast':
       if (!args) sendMessage_(chatId, 'Foydalanish: <code>/broadcast matn</code>', { replyTo });
       else startBroadcast_(args, chatId, replyTo);
       return;
-    case 'cancel':
-      PropertiesService.getScriptProperties().deleteProperty('BC_JOB');
-      sendMessage_(chatId, '⏹ Yuborish to‘xtatildi.', { replyTo });
+    case 'cancel': {
+      const props = PropertiesService.getScriptProperties();
+      props.deleteProperty('BC_JOB');
+      props.deleteProperty('WATCH_JOB');
+      sendMessage_(chatId, '⏹ Yuborish to‘xtatildi (umumiy xabar va kuzatuv xabarlari).', { replyTo });
       return;
+    }
     default:
       sendMessage_(chatId,
-        'Admin buyruqlari:\n/reload /health /stats\n/update — yangilash + hammaga xabar\n' +
+        'Admin buyruqlari:\n/reload /health /stats /top\n/update — yangilash + hammaga xabar\n' +
         '/broadcast matn\n/cancel',
         { replyTo });
   }
@@ -1207,6 +2056,9 @@ function formatSources_(result) {
     out += `\n📅 Ikkala fayl sanasi bir xil: ${d.txt}`;
   } else if (result.tradable && !d.csv) {
     out += '\n⚠️ Savdo ro‘yxati sanasi aniqlanmadi (fayl nomida sana yo‘q)';
+  }
+  if (result.watchChanged) {
+    out += `\n🔔 Kuzatuvdagi ${result.watchChanged} ta tickerning statusi o‘zgardi — egalariga xabar yuborilmoqda`;
   }
   const extras = result.extras || [];
   if (extras.length) {
@@ -1258,14 +2110,55 @@ function tradableFileStatus_() {
 
 function countChats_() {
   const sh = getSheet_(SHEETS.USERS);
-  const out = { private: 0, groups: 0, blocked: 0 };
+  const out = { private: 0, groups: 0, blocked: 0, ru: 0, watchers: 0, watched: 0 };
   if (sh.getLastRow() < 2) return out;
-  sh.getRange(2, 1, sh.getLastRow() - 1, 7).getValues().forEach((r) => {
+  const cols = Math.min(USER_COL.WATCH, sh.getMaxColumns());
+  sh.getRange(2, 1, sh.getLastRow() - 1, cols).getValues().forEach((r) => {
     if (r[6] === 'blocked') out.blocked++;
     else if (r[1] === 'private') out.private++;
     else out.groups++;
+    if (r[1] === 'private' && r[6] !== 'blocked' && normalizeLang_(r[7]) === 'ru') out.ru++;
+    const w = splitWatch_(r[8]);
+    if (w.length) {
+      out.watchers++;
+      out.watched += w.length;
+    }
   });
   return out;
+}
+
+/** "Ro‘yxat yangilandi" in every language: the queue sends each chat its own. */
+function dbUpdatedTexts_(meta) {
+  const out = {};
+  LANGS.forEach((l) => (out[l] = tx_(l).DB_UPDATED(meta)));
+  return out;
+}
+
+/** /top: most asked tickers with their current status. */
+function formatTop_() {
+  const props = PropertiesService.getScriptProperties();
+  const week = JSON.parse(props.getProperty('TOP_WEEK') || '{"w":"","c":{}}');
+  const prev = JSON.parse(props.getProperty('TOP_PREV') || '{"w":"","c":{}}');
+  const all = JSON.parse(props.getProperty('TOP_ALL') || '{}');
+  if (!Object.keys(all).length) return '🔥 Hali statistika yo‘q — foydalanuvchilar ticker so‘rashi bilan to‘lib boradi.';
+
+  const thisWeek = week.w === isoWeek(new Date()) ? topCounts(week.c, 10) : [];
+  const lastWeek = topCounts(week.w === isoWeek(new Date()) ? prev.c : week.c, 5);
+  const allTime = topCounts(all, 10);
+  const status = {};
+  lookupTickers_(Object.keys(all)).forEach((r) => (status[r.ticker] = r.status));
+
+  const line = (p, i) => `${i + 1}. ${STATUS_ICON[status[p[0]]] || '•'} ${escapeHtml_(p[0])} — ${p[1]}`;
+  const missing = topCounts(all, LIMITS.TOP_CAP).filter((p) => status[p[0]] === STATUS.NOT_FOUND).slice(0, 10);
+
+  let out = '🔥 Eng ko‘p so‘ralgan tickerlar\n';
+  out += `\n📅 Bu hafta (${isoWeek(new Date())}):\n` + (thisWeek.length ? thisWeek.map(line).join('\n') : '—');
+  if (lastWeek.length) out += '\n\n⏮ O‘tgan hafta: ' + lastWeek.map((p) => `${escapeHtml_(p[0])} ${p[1]}`).join(' · ');
+  out += '\n\n🏆 Barcha vaqt:\n' + allTime.map(line).join('\n');
+  if (missing.length) {
+    out += '\n\n❓ Ro‘yxatda yo‘q, lekin so‘ralgan:\n' + missing.map((p) => `${escapeHtml_(p[0])} ${p[1]}`).join(' · ');
+  }
+  return out + '\n\nℹ️ Hisob 16.11.2026 dan boshlangan.';
 }
 
 /* ------------------------------- CSV import ------------------------------- */
@@ -1296,113 +2189,148 @@ function importCsvDocument_(msg) {
     return;
   }
   sendMessage_(chatId,
-    TEXT.DB_UPDATED(result.meta) + formatSources_(result) + formatDiff_(result) +
+    tx_('uz').DB_UPDATED(result.meta) + formatSources_(result) + formatDiff_(result) +
     (cfg_('CSV_FILE_ID') ? '\n\n⚠️ Diqqat: /reload va /update CSV_FILE_ID’dagi Drive faylini qayta yuklaydi.' : ''),
     { replyTo });
 }
 
-/* -------------------------------- Broadcast ------------------------------- */
+/* ---------------------------- Send queue (broadcast) ---------------------------- */
 
 /**
- * Broadcasts run in a time trigger (not in the webhook) so Telegram isn't kept
- * waiting. Progress is stored in the BC_JOB property; each run sends for ~4.5 min
- * and reschedules itself until every chat is done.
+ * Two queued jobs, sent from a time trigger (not the webhook) so Telegram isn't kept waiting:
+ *   BC_JOB     one message to every chat: { html } or { htmlByLang: { uz, ru } }
+ *   WATCH_JOB  per-user status changes of watched tickers: { changes } (Watch.gs)
+ * Progress is kept in the job property; each run sends for ~4.5 min and reschedules
+ * itself until both are done.
  */
-function startBroadcast_(html, adminChatId, replyTo) {
+function startBroadcast_(payload, adminChatId, replyTo) {
   const props = PropertiesService.getScriptProperties();
   if (props.getProperty('BC_JOB')) {
     sendMessage_(adminChatId, '⏳ Oldingi yuborish hali tugamagan. To‘xtatish: /cancel', { replyTo });
     return;
   }
+  const byLang = typeof payload === 'object' ? payload : null;
   // Preview to the admin first: catches broken HTML before it goes to everyone.
-  const preview = sendMessage_(adminChatId, html);
+  const preview = sendMessage_(adminChatId, byLang ? byLang.uz : payload);
   if (!preview.ok) {
     sendMessage_(adminChatId, '❗ Xabar yuborilmadi: ' + escapeHtml_(preview.description || ''), { replyTo });
     return;
   }
-  props.setProperty('BC_JOB', JSON.stringify({ html, admin: adminChatId, offset: 0, sent: 0, failed: 0, blocked: 0 }));
-  scheduleBroadcast_();
+  const job = { admin: adminChatId, offset: 0, sent: 0, failed: 0, blocked: 0 };
+  if (byLang) job.htmlByLang = byLang;
+  else job.html = payload;
+  props.setProperty('BC_JOB', JSON.stringify(job));
+  scheduleQueue_();
   sendMessage_(adminChatId, '📤 Yuborish navbatga qo‘yildi (≈1 daqiqada boshlanadi).', { replyTo });
 }
 
-function scheduleBroadcast_() {
-  ScriptApp.newTrigger('runBroadcast').timeBased().after(1000).create();
+function scheduleQueue_() {
+  const pending = ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === 'runBroadcast');
+  if (!pending) ScriptApp.newTrigger('runBroadcast').timeBased().after(1000).create();
 }
 
+/** Trigger handler for the send queue (the name is kept for triggers already scheduled). */
 function runBroadcast() {
   ScriptApp.getProjectTriggers()
     .filter((t) => t.getHandlerFunction() === 'runBroadcast')
     .forEach((t) => ScriptApp.deleteTrigger(t));
 
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(5000)) return;
-  const props = PropertiesService.getScriptProperties();
+  if (!lock.tryLock(20000)) {
+    scheduleQueue_(); // busy (an import or another run): try again shortly
+    return;
+  }
+  let more = false;
   try {
-    const raw = props.getProperty('BC_JOB');
-    if (!raw) return;
-    const job = JSON.parse(raw);
-
+    const props = PropertiesService.getScriptProperties();
     const sh = getSheet_(SHEETS.USERS);
-    const rows = sh.getLastRow() < 2 ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, 7).getValues();
+    const cols = Math.min(USER_COL.WATCH, sh.getMaxColumns());
+    const rows = sh.getLastRow() < 2 ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, cols).getValues();
     const started = Date.now();
-
-    while (job.offset < rows.length && Date.now() - started < LIMITS.BROADCAST_BUDGET_MS) {
-      if (!props.getProperty('BC_JOB')) return; // cancelled
-      const batch = [];
-      for (let i = job.offset; i < rows.length && batch.length < LIMITS.BROADCAST_BATCH; i++) {
-        batch.push(i);
-      }
-      const targets = batch.filter((i) => rows[i][6] !== 'blocked');
-      const retry = sendBatch_(targets, rows, sh, job);
-      if (retry.length) {
-        Utilities.sleep(retry.wait * 1000);
-        sendBatch_(retry, rows, sh, job).forEach(() => job.failed++);
-      }
-      job.offset = batch[batch.length - 1] + 1;
-      props.setProperty('BC_JOB', JSON.stringify(job));
-      Utilities.sleep(1000); // Telegram: ~30 messages per second overall
-    }
-
-    if (job.offset >= rows.length) {
-      props.deleteProperty('BC_JOB');
-      sendMessage_(job.admin,
-        `✅ Yuborildi: ${job.sent}\n🚫 Bloklagan: ${job.blocked}\n❗ Xato: ${job.failed}`);
-    } else {
-      scheduleBroadcast_();
-    }
+    more = runJob_('BC_JOB', rows, sh, started) || runJob_('WATCH_JOB', rows, sh, started);
   } finally {
     lock.releaseLock();
   }
+  if (more) scheduleQueue_();
 }
 
-/** Sends to rows[targets]; returns indexes rate-limited by Telegram (with .wait seconds). */
+/** Sends one job until done or out of time. Returns true when it still has work. */
+function runJob_(key, rows, sh, started) {
+  const props = PropertiesService.getScriptProperties();
+  const raw = props.getProperty(key);
+  if (!raw) return false;
+  const job = JSON.parse(raw);
+  const watch = key === 'WATCH_JOB';
+  const date = watch ? databaseDate_(indexMeta_()) : null;
+
+  while (job.offset < rows.length && Date.now() - started < LIMITS.BROADCAST_BUDGET_MS) {
+    if (!props.getProperty(key)) return false; // cancelled
+    const end = Math.min(job.offset + LIMITS.BROADCAST_BATCH, rows.length);
+    const targets = [];
+    for (let i = job.offset; i < end; i++) {
+      const r = rows[i];
+      if (r[6] === 'blocked') continue;
+      const lang = normalizeLang_(r[7]) || 'uz';
+      let text;
+      if (watch) {
+        if (r[1] !== 'private') continue;
+        text = formatWatchAlert_(job.changes, splitWatch_(r[8]), lang, date);
+      } else {
+        text = job.htmlByLang ? job.htmlByLang[lang] || job.htmlByLang.uz : job.html;
+      }
+      if (text) targets.push({ i, text });
+    }
+    const retry = sendBatch_(targets, rows, sh, job);
+    if (retry.length) {
+      Utilities.sleep(retry.wait * 1000);
+      sendBatch_(retry, rows, sh, job).forEach(() => job.failed++);
+    }
+    job.offset = end;
+    props.setProperty(key, JSON.stringify(job));
+    if (targets.length) Utilities.sleep(1000); // Telegram: ~30 messages per second overall
+  }
+
+  if (job.offset < rows.length) return true;
+  props.deleteProperty(key);
+  if (job.admin) {
+    sendMessage_(job.admin, `✅ Yuborildi: ${job.sent}\n🚫 Bloklagan: ${job.blocked}\n❗ Xato: ${job.failed}`);
+  } else if (watch) {
+    console.log(`Kuzatuv xabarlari: ${job.sent} yuborildi, ${job.blocked} bloklagan, ${job.failed} xato`);
+  }
+  return false;
+}
+
+/**
+ * Sends targets [{ i, text }] (i = row index); returns the ones rate-limited by
+ * Telegram (with .wait seconds) for one retry.
+ */
 function sendBatch_(targets, rows, sh, job) {
   const retry = [];
   retry.wait = 1;
   if (!targets.length) return retry;
-  const responses = UrlFetchApp.fetchAll(targets.map((i) => tgRequest_('sendMessage', {
-    chat_id: rows[i][0],
-    text: job.html,
+  const responses = UrlFetchApp.fetchAll(targets.map((t) => tgRequest_('sendMessage', {
+    chat_id: rows[t.i][0],
+    text: t.text,
     parse_mode: 'HTML',
     link_preview_options: { is_disabled: true },
   })));
   responses.forEach((res, k) => {
-    const i = targets[k];
+    const t = targets[k];
     const code = res.getResponseCode();
     if (code === 200) {
       job.sent++;
     } else if (code === 403 || (code === 400 && /chat not found|upgraded/i.test(res.getContentText()))) {
       // Bot blocked, kicked from the group, or chat deleted.
       job.blocked++;
-      rows[i][6] = 'blocked';
-      sh.getRange(i + 2, 7).setValue('blocked');
+      rows[t.i][6] = 'blocked';
+      sh.getRange(t.i + 2, USER_COL.STATUS).setValue('blocked');
     } else if (code === 429) {
       let wait = 1;
       try {
         wait = JSON.parse(res.getContentText()).parameters.retry_after || 1;
       } catch (err) { /* keep default */ }
       retry.wait = Math.max(retry.wait, Math.min(wait, 30));
-      retry.push(i);
+      retry.push(t);
     } else {
       job.failed++;
     }
@@ -1510,7 +2438,7 @@ function setup() {
   const ss = openDb_();
   if (ss.getName() !== DB_SHEET_NAME) ss.rename(DB_SHEET_NAME);
   ensureSheet_(ss, SHEETS.STOCKS, ['Ticker', 'Status', 'Company', 'Sector', 'UpdatedAt', 'Tradable']);
-  ensureSheet_(ss, SHEETS.USERS, ['ChatId', 'Type', 'Username', 'Name', 'FirstSeen', 'LastSeen', 'Status']);
+  ensureUserColumns_(ensureSheet_(ss, SHEETS.USERS, USER_HEADER.slice()));
   const sheet1 = ss.getSheetByName('Sheet1') || ss.getSheetByName('Лист1');
   if (sheet1 && ss.getSheets().length > 2 && sheet1.getLastRow() === 0) ss.deleteSheet(sheet1);
 
@@ -1555,19 +2483,20 @@ function deleteWebhook() {
   console.log(JSON.stringify(tg_('deleteWebhook')));
 }
 
+/**
+ * Command menu, description and Mini App button. Uzbek is the default; Russian is
+ * shown to users whose Telegram app is in Russian (language_code 'ru').
+ */
 function setBotUi() {
-  tg_('setMyCommands', {
-    commands: [
-      { command: 'start', description: 'Botni ishga tushirish' },
-      { command: 'check', description: 'Tickerni tekshirish: /check TTD' },
-      { command: 'help', description: 'Qanday ishlatish' },
-    ],
-  });
   tg_('setMyName', { name: BOT_NAME });
-  tg_('setMyDescription', {
-    description:
-      '🕌 Joiz Tekshiruv — AQSh aksiyalarining joizligini Islamicly ro‘yxati bo‘yicha tekshiradi.\n\n' +
-      'Ticker yozing: TTD, $TTD yoki /check TTD',
+  LANGS.forEach((lang) => {
+    const T = tx_(lang);
+    const scope = lang === 'uz' ? {} : { language_code: lang };
+    tg_('setMyCommands', Object.assign({
+      commands: T.COMMANDS.map((c) => ({ command: c[0], description: c[1] })),
+    }, scope));
+    tg_('setMyDescription', Object.assign({ description: T.DESCRIPTION }, scope));
+    tg_('setMyShortDescription', Object.assign({ short_description: T.SHORT_DESCRIPTION }, scope));
   });
   const url = webAppUrl_();
   if (url) {
@@ -1620,6 +2549,12 @@ function checkWebhook() {
     throw new Error(`Telegram getWebhookInfo xatosi (${info.error_code || '?'}): ${info.description || ''}. BOT_TOKEN’ni tekshiring.`);
   }
   const r = info.result;
+  const allowed = r.allowed_updates || [];
+  if (r.url === webhookUrl_() && ALLOWED_UPDATES_.some((u) => allowed.indexOf(u) === -1)) {
+    // Same URL, older update list (before inline mode / buttons): fix quietly.
+    setWebhook_(false);
+    return;
+  }
   if (r.url !== webhookUrl_()) {
     const was = r.url ? `boshqa manzilga (${hostOf_(r.url)}) o‘zgartirilgan` : 'o‘chirib tashlangan';
     const res = setWebhook_(false); // keep pending messages: users still get their answers
@@ -1648,10 +2583,12 @@ function webhookUrl_() {
   return `${base}?key=${cfg_('WEBHOOK_SECRET')}`;
 }
 
+const ALLOWED_UPDATES_ = Object.freeze(['message', 'my_chat_member', 'inline_query', 'callback_query']);
+
 function setWebhook_(dropPending) {
   return tg_('setWebhook', {
     url: webhookUrl_(),
-    allowed_updates: ['message', 'my_chat_member'],
+    allowed_updates: ALLOWED_UPDATES_.slice(),
     drop_pending_updates: !!dropPending,
     max_connections: 40,
   });

@@ -6,8 +6,9 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
-const code = ['Parser.gs', 'Config.gs', 'Watchdog.gs'].map(read).join('\n');
+const code = ['Parser.gs', 'Config.gs', 'I18n.gs', 'Watchdog.gs'].map(read).join('\n');
 const BASE = 'https://script.google.com/macros/s/ABC/exec';
+const ALL = ['message', 'my_chat_member', 'inline_query', 'callback_query'];
 
 function world(webhook) {
   const props = { WEB_APP_URL: BASE, WEBHOOK_SECRET: 's3cret', ADMIN_ID: '111, 222' };
@@ -56,20 +57,28 @@ const cases = [
     assert.ok(!w.sent[0][1].includes('SECRET'));
   }],
   ['healthy webhook -> nothing happens', () => {
-    const w = world({ url: BASE + '?key=s3cret' });
+    const w = world({ url: BASE + '?key=s3cret', allowed_updates: ALL });
     w.ctx.checkWebhook();
     assert.ok(!w.calls.some((c) => c[0] === 'setWebhook'));
     assert.equal(w.sent.length, 0);
   }],
+  ['old update list (no inline/buttons) -> fixed quietly, no alert', () => {
+    const w = world({ url: BASE + '?key=s3cret', allowed_updates: ['message', 'my_chat_member'] });
+    w.ctx.checkWebhook();
+    const set = w.calls.find((c) => c[0] === 'setWebhook');
+    assert.deepEqual(Array.from(set[1].allowed_updates), ALL);
+    assert.equal(set[1].drop_pending_updates, false);
+    assert.equal(w.sent.length, 0);
+  }],
   ['recent delivery error -> one alert, repeated runs stay quiet for 6 h', () => {
-    const w = world({ url: BASE + '?key=s3cret', last_error_date: Math.floor(Date.now() / 1000) - 60, last_error_message: 'Wrong response from the webhook: 302 Found' });
+    const w = world({ url: BASE + '?key=s3cret', allowed_updates: ALL, last_error_date: Math.floor(Date.now() / 1000) - 60, last_error_message: 'Wrong response from the webhook: 302 Found' });
     w.ctx.checkWebhook();
     w.ctx.checkWebhook();
     assert.equal(w.sent.length, 2); // two admins, once
     assert.match(w.sent[0][1], /302 Found/);
   }],
   ['old delivery error -> no alert', () => {
-    const w = world({ url: BASE + '?key=s3cret', last_error_date: Math.floor(Date.now() / 1000) - 7200, last_error_message: 'x' });
+    const w = world({ url: BASE + '?key=s3cret', allowed_updates: ALL, last_error_date: Math.floor(Date.now() / 1000) - 7200, last_error_message: 'x' });
     w.ctx.checkWebhook();
     assert.equal(w.sent.length, 0);
   }],

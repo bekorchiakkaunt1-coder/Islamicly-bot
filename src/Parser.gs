@@ -324,3 +324,102 @@ function diffIndexes(oldMap, newMap) {
   Object.keys(d).forEach((k) => d[k].sort());
   return d;
 }
+
+/* ------------------------- Company name search (pure) ------------------------- */
+
+/** Words that say nothing about which company it is ("Apple Inc" == "Apple"). */
+const NAME_NOISE_ = Object.freeze(['inc', 'corp', 'corporation', 'co', 'company', 'cos', 'ltd', 'limited', 'plc',
+  'sa', 'nv', 'ag', 'se', 'adr', 'ads', 'holdings', 'holding', 'hldgs', 'hldg', 'group', 'grp', 'the', 'class',
+  'llc', 'lp', 'trust', 'ord', 'shs', 'cl', 'com']);
+
+/** "The Trade Desk, Inc." -> "the trade desk inc" (latin letters and digits only). */
+function normalizeName(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[’'`ʻʼ]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function nameWords_(s) {
+  return normalizeName(s).split(' ').filter((w) => w && NAME_NOISE_.indexOf(w) === -1);
+}
+
+/**
+ * How well `query` names `company`, 0..100:
+ *   100 same name ("apple" / "Apple Inc")       90 whole-word start ("meta" / "Meta Platforms")
+ *    80 start of the name ("nvid" / "NVIDIA")     70 every word starts a name word, first one first
+ *    50 every word starts some name word         30 substring (4+ letters)        0 no match
+ */
+function nameScore(query, company) {
+  const q = nameWords_(query);
+  const n = nameWords_(company);
+  if (!q.length || !n.length) return 0;
+  const qs = q.join(' ');
+  const ns = n.join(' ');
+  if (qs === ns) return 100;
+  if (ns.indexOf(qs) === 0) return ns.charAt(qs.length) === ' ' ? 90 : 80;
+  if (q.every((w) => n.some((x) => x.indexOf(w) === 0))) return n[0].indexOf(q[0]) === 0 ? 70 : 50;
+  if (qs.length >= 4 && ns.indexOf(qs) !== -1) return 30;
+  return 0;
+}
+
+/** Letters a name query must have before the whole list is scanned. */
+function nameQueryLength(query) {
+  return nameWords_(query).join('').length;
+}
+
+/* ------------------------------ Counters (pure) ------------------------------ */
+
+/**
+ * Adds 1 to each key. When the map grows past `cap` keys the rarest ones are
+ * dropped (down to 80% of cap), so the JSON stays small enough for a Script Property.
+ */
+function bumpCounts(map, keys, cap) {
+  const m = Object.assign({}, map || {});
+  keys.forEach((k) => (m[k] = (m[k] || 0) + 1));
+  const ks = Object.keys(m);
+  if (cap && ks.length > cap) {
+    ks.sort((a, b) => m[b] - m[a] || (a < b ? -1 : 1))
+      .slice(Math.floor(cap * 0.8))
+      .forEach((k) => delete m[k]);
+  }
+  return m;
+}
+
+/** [[key, count], ...] most frequent first. */
+function topCounts(map, n) {
+  return Object.keys(map || {})
+    .map((k) => [k, map[k]])
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+    .slice(0, n);
+}
+
+/** ISO week of a date: "2026-W47". */
+function isoWeek(date) {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
+  return d.getUTCFullYear() + '-W' + (week < 10 ? '0' : '') + week;
+}
+
+/** Status <-> one-letter code for watch alerts ("X" = not in the list). */
+const WATCH_CODE_ = Object.freeze({ HALAL: 'H', NOT_HALAL: 'N', DOUBTFUL: 'D', CONFLICT: 'C', NOT_FOUND: 'X' });
+const WATCH_STATUS_ = Object.freeze({ H: 'HALAL', N: 'NOT_HALAL', D: 'DOUBTFUL', C: 'CONFLICT', X: 'NOT_FOUND' });
+
+/**
+ * Status changes of watched tickers between two { TICKER: STATUS } maps:
+ * { TICKER: [oldCode, newCode] }; a ticker missing from a map is NOT_FOUND.
+ */
+function watchChanges(before, after, watched) {
+  const out = {};
+  watched.forEach((t) => {
+    const o = WATCH_CODE_[before[t] || STATUS.NOT_FOUND];
+    const n = WATCH_CODE_[after[t] || STATUS.NOT_FOUND];
+    if (o !== n) out[t] = [o, n];
+  });
+  return out;
+}

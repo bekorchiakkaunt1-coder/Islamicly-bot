@@ -11,7 +11,8 @@ fs.mkdirSync(dist, { recursive: true });
 
 // Parser first: other files use STATUS / INPUT at call time only, but keep the
 // dependency order obvious for readers of the bundle.
-const order = ['Parser.gs', 'Config.gs', 'Telegram.gs', 'Data.gs', 'Handlers.gs', 'Admin.gs', 'Main.gs', 'Setup.gs', 'Watchdog.gs'];
+const order = ['Parser.gs', 'Config.gs', 'I18n.gs', 'Telegram.gs', 'Data.gs', 'Users.gs', 'Handlers.gs', 'Watch.gs',
+  'Inline.gs', 'Admin.gs', 'Main.gs', 'Setup.gs', 'Watchdog.gs'];
 const all = fs.readdirSync(src).filter((f) => f.endsWith('.gs'));
 const missing = all.filter((f) => !order.includes(f));
 if (missing.length) throw new Error('Add to build order: ' + missing.join(', '));

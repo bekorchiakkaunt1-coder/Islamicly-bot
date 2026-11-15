@@ -20,7 +20,7 @@ function setup() {
   const ss = openDb_();
   if (ss.getName() !== DB_SHEET_NAME) ss.rename(DB_SHEET_NAME);
   ensureSheet_(ss, SHEETS.STOCKS, ['Ticker', 'Status', 'Company', 'Sector', 'UpdatedAt', 'Tradable']);
-  ensureSheet_(ss, SHEETS.USERS, ['ChatId', 'Type', 'Username', 'Name', 'FirstSeen', 'LastSeen', 'Status']);
+  ensureUserColumns_(ensureSheet_(ss, SHEETS.USERS, USER_HEADER.slice()));
   const sheet1 = ss.getSheetByName('Sheet1') || ss.getSheetByName('Лист1');
   if (sheet1 && ss.getSheets().length > 2 && sheet1.getLastRow() === 0) ss.deleteSheet(sheet1);
 
@@ -65,19 +65,20 @@ function deleteWebhook() {
   console.log(JSON.stringify(tg_('deleteWebhook')));
 }
 
+/**
+ * Command menu, description and Mini App button. Uzbek is the default; Russian is
+ * shown to users whose Telegram app is in Russian (language_code 'ru').
+ */
 function setBotUi() {
-  tg_('setMyCommands', {
-    commands: [
-      { command: 'start', description: 'Botni ishga tushirish' },
-      { command: 'check', description: 'Tickerni tekshirish: /check TTD' },
-      { command: 'help', description: 'Qanday ishlatish' },
-    ],
-  });
   tg_('setMyName', { name: BOT_NAME });
-  tg_('setMyDescription', {
-    description:
-      '🕌 Joiz Tekshiruv — AQSh aksiyalarining joizligini Islamicly ro‘yxati bo‘yicha tekshiradi.\n\n' +
-      'Ticker yozing: TTD, $TTD yoki /check TTD',
+  LANGS.forEach((lang) => {
+    const T = tx_(lang);
+    const scope = lang === 'uz' ? {} : { language_code: lang };
+    tg_('setMyCommands', Object.assign({
+      commands: T.COMMANDS.map((c) => ({ command: c[0], description: c[1] })),
+    }, scope));
+    tg_('setMyDescription', Object.assign({ description: T.DESCRIPTION }, scope));
+    tg_('setMyShortDescription', Object.assign({ short_description: T.SHORT_DESCRIPTION }, scope));
   });
   const url = webAppUrl_();
   if (url) {
