@@ -12,7 +12,8 @@ const STATUS = Object.freeze({
   CONFLICT: 'CONFLICT', // one ticker, several companies with different statuses
 });
 
-const INPUT = Object.freeze({ MAX_TICKERS: 10, MAX_TEXT: 300 });
+// A portfolio check (/portfolio, or more than 10 tickers in a private chat) takes up to 50.
+const INPUT = Object.freeze({ MAX_TICKERS: 10, MAX_TEXT: 300, MAX_PORTFOLIO: 50, MAX_PORTFOLIO_TEXT: 1500 });
 
 // 1-5 letters with an optional class suffix: TTD, AAPL, BRK.B
 const TICKER_RE = /^[A-Z]{1,5}(\.[A-Z]{1,2})?$/;
@@ -50,12 +51,15 @@ function normalizeTicker(raw) {
  *   { error: 'too_many' }   more than INPUT.MAX_TICKERS unique tickers
  *   { tickers: [...] }      unique, upper-case, in message order
  *   { tickers, soft: true } group only: plain tickers, answer just when one is in the list
+ * mode 'portfolio' reads like 'private' with the portfolio limits (50 tickers).
  */
 function parseTickers(text, mode) {
   if (typeof text !== 'string') return null;
-  const src = text.slice(0, INPUT.MAX_TEXT).replace(/@\w+/g, ' ').trim();
+  const portfolio = mode === 'portfolio';
+  const src = text.slice(0, portfolio ? INPUT.MAX_PORTFOLIO_TEXT : INPUT.MAX_TEXT).replace(/@\w+/g, ' ').trim();
   if (!src || src.charAt(0) === '/') return null;
   if (mode === 'group') return parseGroupMessage_(src);
+  const max = portfolio ? INPUT.MAX_PORTFOLIO : INPUT.MAX_TICKERS;
 
   let raw = null; // tokens from an explicit bot format
 
@@ -85,10 +89,10 @@ function parseTickers(text, mode) {
     if (!raw.length || !raw.every((w) => normalizeTicker(w))) return { error: 'none' };
   }
 
-  return collectTickers_(raw);
+  return collectTickers_(raw, max);
 }
 
-function collectTickers_(raw) {
+function collectTickers_(raw, max) {
   const seen = {};
   const tickers = [];
   raw.forEach((r) => {
@@ -99,7 +103,7 @@ function collectTickers_(raw) {
     }
   });
   if (!tickers.length) return { error: 'none' };
-  if (tickers.length > INPUT.MAX_TICKERS) return { error: 'too_many' };
+  if (tickers.length > (max || INPUT.MAX_TICKERS)) return { error: 'too_many' };
   return { tickers: tickers };
 }
 
@@ -422,4 +426,72 @@ function watchChanges(before, after, watched) {
     if (o !== n) out[t] = [o, n];
   });
   return out;
+}
+
+/* ---------------------------- Deep links (pure) ---------------------------- */
+
+/**
+ * Tickers <-> /start payload ("t.me/bot?start=TTD_BRK-B"): Telegram allows only
+ * A-Z a-z 0-9 _ - (64 chars), so "." becomes "-" and tickers are joined by "_".
+ */
+function encodeStartPayload(tickers) {
+  let out = '';
+  for (let i = 0; i < tickers.length; i++) {
+    const t = tickers[i].replace(/\./g, '-');
+    if ((out ? out.length + 1 : 0) + t.length > 64) break;
+    out += (out ? '_' : '') + t;
+  }
+  return out || 'start';
+}
+
+function decodeStartPayload(payload) {
+  return String(payload || '')
+    .split('_')
+    .map((p) => normalizeTicker(p.replace(/-/g, '.')))
+    .filter(Boolean)
+    .slice(0, INPUT.MAX_TICKERS);
+}
+
+/* --------------------------- Report periods (pure) --------------------------- */
+
+/** "2026-11-16" (a local calendar day) -> { day, week, month } period ids. */
+function periodIds(day) {
+  const p = day.split('-').map(Number);
+  return { day, week: isoWeek(new Date(p[0], p[1] - 1, p[2])), month: day.slice(0, 7) };
+}
+
+/** Calendar day before "2026-11-16" -> "2026-11-15". */
+function previousDay(day) {
+  const p = day.split('-').map(Number);
+  const d = new Date(Date.UTC(p[0], p[1] - 1, p[2] - 1));
+  return d.toISOString().slice(0, 10);
+}
+
+/** First and last day ("yyyy-MM-dd") of a period id: "2026-11-16", "2026-W47", "2026-11". */
+function periodBounds(id) {
+  const iso = (d) => d.toISOString().slice(0, 10);
+  let m = id.match(/^(\d{4})-W(\d{2})$/);
+  if (m) {
+    // ISO week 1 is the week with January 4th.
+    const jan4 = new Date(Date.UTC(+m[1], 0, 4));
+    const monday = new Date(jan4);
+    monday.setUTCDate(jan4.getUTCDate() - ((jan4.getUTCDay() || 7) - 1) + (+m[2] - 1) * 7);
+    const sunday = new Date(monday);
+    sunday.setUTCDate(monday.getUTCDate() + 6);
+    return { first: iso(monday), last: iso(sunday) };
+  }
+  m = id.match(/^(\d{4})-(\d{2})$/);
+  if (m) return { first: `${id}-01`, last: iso(new Date(Date.UTC(+m[1], +m[2], 0))) };
+  return { first: id, last: id };
+}
+
+/** "16.11.2026" -> "2026-11-16" (null when not a date). */
+function dmyToIso(s) {
+  const m = String(s || '').match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : null;
+}
+
+/** Whole days from "yyyy-MM-dd" a to b. */
+function daysBetween(a, b) {
+  return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
 }

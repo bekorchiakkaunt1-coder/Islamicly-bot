@@ -7,7 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
-const code = ['Parser.gs', 'Config.gs', 'I18n.gs', 'Data.gs', 'Users.gs', 'Handlers.gs', 'Watch.gs'].map(read).join('\n');
+const code = ['Parser.gs', 'Config.gs', 'I18n.gs', 'Data.gs', 'Users.gs', 'Handlers.gs', 'Watch.gs', 'History.gs', 'Stats.gs'].map(read).join('\n');
 const api = vm.runInNewContext(code + '\n;({ formatResults_: (r, l, h) => formatResults_(r, l || "uz", h), resolveEntry_, packLetter_, unpackLetter_, ' +
   'notTradable_, TEXTS, STATUS_WORDS, STATUS, formatWatchAlert_, toggleKeyboard_, normalizeLang_, defaultLang_ })');
 const {
@@ -127,8 +127,10 @@ const cases = [
     assert.equal(formatWatchAlert_(changes, ['AAPL'], 'uz', 'x'), null);
   }],
   ['watch button toggles between add and remove', () => {
-    assert.deepEqual(plain(toggleKeyboard_('TTD', false, 'uz')), [[{ text: TEXT.WATCH_BTN, callback_data: 'w:TTD' }]]);
-    assert.deepEqual(plain(toggleKeyboard_('BRK.B', true, 'ru')), [[{ text: TEXTS.ru.UNWATCH_BTN, callback_data: 'u:BRK.B' }]]);
+    assert.deepEqual(plain(toggleKeyboard_('TTD', false, 'uz')),
+      [[{ text: TEXT.WATCH_BTN, callback_data: 'w:TTD' }, { text: TEXT.SHARE_BTN, switch_inline_query: 'TTD' }]]);
+    assert.deepEqual(plain(toggleKeyboard_('BRK.B', true, 'ru')),
+      [[{ text: TEXTS.ru.UNWATCH_BTN, callback_data: 'u:BRK.B' }, { text: TEXTS.ru.SHARE_BTN, switch_inline_query: 'BRK.B' }]]);
   }],
 ];
 

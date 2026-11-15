@@ -62,6 +62,7 @@ function world() {
   const cache = new Map();
   const sent = [];
   const triggers = [];
+  const opts = {};
   const stocks = makeSheet([
     ['Ticker', 'Status', 'Company', 'Sector', 'UpdatedAt', 'Tradable'],
     ['TTD', 'Compliant', 'The Trade Desk Inc', 'Technology', '', 'Y'],
@@ -77,6 +78,7 @@ function world() {
     ['ChatId', 'Type', 'Username', 'Name', 'FirstSeen', 'LastSeen', 'Status'],
     ['555', 'private', '@old', 'Old User', '', '', 'active'],
   ]);
+  const sheets = { Stocks: stocks, Users: users };
   const ok = (result) => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ ok: true, result }) });
   const respond = (req) => {
     const method = req.url.split('/').pop();
@@ -108,11 +110,14 @@ function world() {
     },
     LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} }) },
     SpreadsheetApp: {
-      openById: () => ({ getSheetByName: (n) => ({ Stocks: stocks, Users: users }[n] || null) }),
+      openById: () => ({
+        getSheetByName: (n) => sheets[n] || null,
+        insertSheet: (n) => (sheets[n] = makeSheet([])),
+      }),
       flush() {},
     },
     Utilities: {
-      formatDate: () => '16.11.2026',
+      formatDate: (d, tz, fmt) => fakeFormat(d, tz, fmt, opts),
       parseCsv: (t, d) => t.trim().split(/\r?\n/).map((l) => l.split(d || ',')),
       sleep() {},
     },
@@ -143,7 +148,20 @@ function world() {
   };
   const ru = { id: 100, first_name: 'Ivan', language_code: 'ru' };
   const pm = (from, text) => ({ message: { message_id: 10, from, chat: { id: from.id, type: 'private', first_name: from.first_name }, text } });
-  return { ctx, props, cache, sent, triggers, stocks, users, post, pm, ru, reset };
+  return { ctx, props, cache, sent, triggers, stocks, users, sheets, opts, post, pm, ru, reset };
+}
+
+/** Utilities.formatDate for the patterns the bot uses; Seoul = UTC+9, others UTC+5. */
+function fakeFormat(d, tz, fmt, opts) {
+  const t = new Date(d.getTime() + (tz === 'Asia/Seoul' ? 9 : 5) * 3600000);
+  const p = (n) => String(n).padStart(2, '0');
+  const y = t.getUTCFullYear();
+  const M = p(t.getUTCMonth() + 1);
+  const dd = p(t.getUTCDate());
+  if (fmt === 'u') return opts.dow || String(t.getUTCDay() || 7);
+  if (fmt === 'yyyy-MM-dd') return `${y}-${M}-${dd}`;
+  if (fmt === 'dd.MM.yyyy') return `${dd}.${M}.${y}`;
+  return `${p(t.getUTCHours())}:${p(t.getUTCMinutes())} ${dd}.${M}.${y}`;
 }
 
 const replies = (out) => out.filter((s) => s.method === 'sendMessage');
@@ -232,6 +250,7 @@ const cases = [
   }],
   ['groups: still silent for conversation and unlisted plain words, no name search', () => {
     const w = world();
+    w.post(w.pm({ id: 7 }, '/start')); // a bot member
     const g = (text) => ({ message: { message_id: 1, from: { id: 7 }, chat: { id: -100, type: 'group', title: 'G' }, text } });
     assert.equal(replies(w.post(g('olma'))).length, 0);
     assert.equal(replies(w.post(g('apple'))).length, 0);
@@ -242,6 +261,8 @@ const cases = [
   }],
   ['inline mode: tickers, "all" item, company names, prefix, Russian user', () => {
     const w = world();
+    w.post(w.pm({ id: 7 }, '/start'));
+    w.post(w.pm(w.ru, '/start'));
     const inline = (query, from) => w.post({ inline_query: { id: 'q', from: from || { id: 7 }, query } })
       .find((s) => s.method === 'answerInlineQuery').body;
 
@@ -315,12 +336,126 @@ const cases = [
     const admin = { id: 1 };
     ['ttd', 'ttd', 'aapl', 'qqqq'].forEach((t) => w.post(w.pm({ id: 7 }, t)));
     const top = replies(w.post(w.pm(admin, '/top')))[0].body.text;
+    assert.match(top, /^📊 Shu hafta \(\d\d\.\d\d\.\d{4}–\d\d\.\d\d\.\d{4}, hozirgacha\)/);
     assert.match(top, /1\. ✅ TTD — 2/);
-    assert.match(top, /Ro‘yxatda yo‘q, lekin so‘ralgan:\nQQQQ 1/);
+    assert.match(top, /So‘rovlar: 4 · Tekshirilgan tickerlar: 4/);
+    assert.match(top, /Ro‘yxatda yo‘q, lekin so‘ralgan: QQQQ 1/);
+    assert.match(top, /Eng faol:\n1\. ID 7 — 4|Eng faol:\n1\. .* — 4/);
+    for (const a of ['kun', 'oy', 'kecha', 'hammasi']) {
+      assert.ok(replies(w.post(w.pm(admin, '/top ' + a)))[0].body.text.length > 20, a);
+    }
+    assert.match(replies(w.post(w.pm(admin, '/top kun')))[0].body.text, /Bugun[\s\S]*TTD — 2/);
+    assert.match(replies(w.post(w.pm(admin, '/top hammasi')))[0].body.text, /Barcha vaqt[\s\S]*TTD — 2/);
     const stats = replies(w.post(w.pm(admin, '/stats')))[0].body.text;
     assert.match(stats, /Jami so‘rovlar: 4/);
     // Not for regular users.
     assert.equal(replies(w.post(w.pm({ id: 7 }, '/top'))).length, 0);
+  }],
+  ['join gate: group and inline ask non-members to start the bot; Start answers the tickers', () => {
+    const w = world();
+    const g = (from, text) => ({ message: { message_id: 3, from, chat: { id: -100, type: 'supergroup', title: 'G' }, text } });
+    let out = replies(w.post(g({ id: 50 }, '$ttd $brk.b')));
+    assert.equal(out.length, 1);
+    assert.match(out[0].body.text, /🔒 TTD, BRK\.B/);
+    assert.equal(out[0].body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/Islamiclybot?start=TTD_BRK-B');
+    // Once per 6 h: the next request from the same person gets nothing.
+    assert.equal(replies(w.post(g({ id: 50 }, '$aapl'))).length, 0);
+    // Conversation stays silent, gate or not.
+    assert.equal(replies(w.post(g({ id: 51 }, 'salom hammaga'))).length, 0);
+
+    const a = w.post({ inline_query: { id: 'q', from: { id: 52 }, query: 'ttd' } }).find((s) => s.method === 'answerInlineQuery').body;
+    assert.deepEqual(a.results, []);
+    assert.equal(a.button.start_parameter, 'TTD');
+
+    // The person presses Start (t.me/...?start=TTD_BRK-B): welcome + the answer.
+    out = replies(w.post(w.pm({ id: 50, first_name: 'G' }, '/start TTD_BRK-B')));
+    assert.equal(out.length, 2);
+    assert.match(out[1].body.text, /TTD — JOIZ/);
+    // Now a member: groups answer directly.
+    w.cache.delete('gate_50');
+    assert.match(replies(w.post(g({ id: 50 }, '$jpm')))[0].body.text, /JPM — NOJOIZ/);
+  }],
+  ['share button: 🔔 + 📤 under one ticker, 📤 under several', () => {
+    const w = world();
+    let kb = replies(w.post(w.pm({ id: 7 }, 'ttd')))[0].body.reply_markup.inline_keyboard;
+    assert.deepEqual(kb[0].map((b) => b.callback_data || b.switch_inline_query), ['w:TTD', 'TTD']);
+    kb = replies(w.post(w.pm({ id: 7 }, 'ttd aapl')))[0].body.reply_markup.inline_keyboard;
+    assert.deepEqual(kb, [[{ text: '📤 Ulashish', switch_inline_query: 'TTD AAPL' }]]);
+  }],
+  ['portfolio: more than 10 tickers in a private chat, /portfolio, limits', () => {
+    const w = world();
+    const list = 'TTD AAPL APLE XYZ JPM DOW QQQQ AA AB AC AD AE';
+    const t = replies(w.post(w.pm({ id: 7 }, list)))[0].body.text;
+    assert.match(t, /^💼 PORTFEL TAHLILI \(12 ta\)/);
+    assert.match(t, /✅ JOIZ: 4\n❌ NOJOIZ: 1\n⚠️ 2 XIL KOMPANIYA: 1\n⚠️ RO‘YXATDA YO‘Q: 6/);
+    assert.match(t, /⚠️ Joiz, lekin savdo ro‘yxatida yo‘q: 2/);
+    assert.match(t, /Joiz ulushi \(soni bo‘yicha\): 33%/);
+    assert.match(t, /❌ NOJOIZ:\nJPM · JPMorgan Chase &amp; Co/);
+    assert.match(t, /✅ JOIZ:\nTTD · AAPL · APLE ⚠️ · XYZ ⚠️/);
+    assert.match(replies(w.post(w.pm({ id: 7 }, '/portfolio')))[0].body.text, /50 tagacha/);
+    const many = Array.from({ length: 51 }, (_, i) => 'B' + String.fromCharCode(65 + (i % 26)) + String.fromCharCode(65 + Math.floor(i / 26))).join(' ');
+    assert.match(replies(w.post(w.pm({ id: 7 }, '/portfolio ' + many)))[0].body.text, /ko‘pi bilan 50/);
+    assert.match(replies(w.post(w.pm(w.ru, '/portfolio ttd jpm')))[0].body.text, /АНАЛИЗ ПОРТФЕЛЯ \(2\)[\s\S]*Доля халяль \(по количеству\): 50%/);
+  }],
+  ['rate limit: 20 a minute, one warning, then silence; admin unlimited', () => {
+    const w = world();
+    let answered = 0;
+    let warned = 0;
+    for (let i = 0; i < 25; i++) {
+      replies(w.post(w.pm({ id: 7 }, 'ttd'))).forEach((m) => (/Juda ko‘p/.test(m.body.text) ? warned++ : answered++));
+    }
+    assert.equal(answered, 20);
+    assert.equal(warned, 1);
+    for (let i = 0; i < 25; i++) assert.equal(replies(w.post(w.pm({ id: 1 }, 'ttd'))).length, 1);
+  }],
+  ['history: an import records changes; /history and "since" in the answer', () => {
+    const w = world();
+    w.reset();
+    const csv = (ttd) => `Ticker,Status,Company\nTTD,${ttd},The Trade Desk Inc\nAAPL,Compliant,Apple Inc`;
+    let r = w.ctx.importDatabaseText_(csv('Non Compliant'), null);
+    w.props.DATABASE_DATE = '06.11.2026';
+    w.ctx.finishImport_(r, '06.11.2026', null);
+    assert.equal(r.historyCount, 5); // TTD changed, APLE/XYZ/JPM/DOW left the list
+    w.reset();
+    r = w.ctx.importDatabaseText_(csv('Compliant'), null);
+    w.ctx.finishImport_(r, '13.11.2026', null);
+    assert.equal(r.historyCount, 1);
+    assert.deepEqual(w.sheets.History.data[0], ['Date', 'Ticker', 'Old', 'New', 'ImportedAt']);
+
+    const h = replies(w.post(w.pm({ id: 7 }, '/history ttd')))[0].body.text;
+    assert.match(h, /^📜 TTD — status tarixi\nHozir: ✅ JOIZ · The Trade Desk Inc\n\n13\.11\.2026: NOJOIZ → ✅ JOIZ\n06\.11\.2026: JOIZ → ❌ NOJOIZ$/);
+    assert.match(replies(w.post(w.pm({ id: 7 }, 'ttd')))[0].body.text, /The Trade Desk Inc\n📅 13\.11\.2026 dan beri JOIZ/);
+    assert.match(replies(w.post(w.pm(w.ru, 'ttd')))[0].body.text, /📅 ХАЛЯЛЬ с 13\.11\.2026/);
+    assert.match(replies(w.post(w.pm({ id: 7 }, '/history aapl')))[0].body.text, /O‘zgarish qayd etilmagan\. Tarix 06\.11\.2026 dan/);
+  }],
+  ['daily report at 09:00: yesterday, Monday adds the week, stale database reminder', () => {
+    const w = world();
+    ['ttd', 'aapl'].forEach((t) => w.post(w.pm({ id: 7, first_name: 'Ali' }, t)));
+    // Make "today's" counters yesterday's, as at 09:00 the next morning.
+    const today = w.ctx.todayIso_();
+    const y = w.ctx.previousDay(today);
+    const day = JSON.parse(w.props.TOP_DAY);
+    day.id = y;
+    w.props.TOP_DAY = JSON.stringify(day);
+    const uday = JSON.parse(w.props.UTOP_DAY);
+    uday.id = y;
+    w.props.UTOP_DAY = JSON.stringify(uday);
+    w.props.DATABASE_DATE = '01.01.2026';
+    w.opts.dow = '1';
+    w.reset();
+    w.sent.length = 0;
+    w.ctx.dailyReport();
+    const msgs = replies(w.sent).filter((m) => m.body.chat_id === '1');
+    assert.equal(msgs.length, 2);
+    assert.match(msgs[0].body.text, /^⚠️ Baza \d+ kundan beri yangilanmagan \(01\.01\.2026\)/);
+    assert.match(msgs[0].body.text, /📊 Kunlik hisobot[\s\S]*So‘rovlar: 2 · Tekshirilgan tickerlar: 2[\s\S]*1\. Ali — 2/);
+    assert.match(msgs[1].body.text, /^📊 Haftalik hisobot/);
+    // /report sends it on demand too.
+    w.opts.dow = '3';
+    w.props.DATABASE_DATE = w.ctx.isoToDmy_(today);
+    const out = replies(w.post(w.pm({ id: 1 }, '/report')));
+    assert.equal(out.length, 1);
+    assert.ok(!/Baza \d+ kundan/.test(out[0].body.text));
   }],
   ['/start in both languages mentions inline mode', () => {
     const w = world();

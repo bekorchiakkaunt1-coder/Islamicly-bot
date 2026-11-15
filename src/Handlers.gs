@@ -16,9 +16,9 @@ function handleUpdate_(update) {
       }
     }
   } else if (update.inline_query) {
-    handleInlineQuery_(update.inline_query);
+    if (!overLimit_(update.inline_query.from.id, 'inline')) handleInlineQuery_(update.inline_query);
   } else if (update.callback_query) {
-    handleCallback_(update.callback_query);
+    if (!overLimit_(update.callback_query.from.id, 'msg')) handleCallback_(update.callback_query);
   } else if (update.my_chat_member) {
     rememberChat_(update.my_chat_member.chat, update.my_chat_member.from);
   }
@@ -63,18 +63,60 @@ function handleMessage_(msg) {
   if (!text) return;
 
   if (text.charAt(0) === '/') {
-    handleCommand_(msg, text, isPrivate);
+    if (passLimit_(msg)) handleCommand_(msg, text, isPrivate);
   } else {
     // Groups: null for normal conversation -> stay silent. A mention of the bot
     // or a reply to it is a direct request and is read like a private message.
     const direct = isPrivate || talksToBot_(msg, text);
     const parsed = parseTickers(text, direct ? 'private' : 'group');
-    if (parsed) answerParsed_(msg, parsed, { direct, text });
-    else if (direct) answerByName_(msg, text, true);
+    if ((parsed || direct) && passLimit_(msg)) {
+      if (isPrivate && parsed && parsed.error === 'too_many') answerPortfolio_(msg, text);
+      else if (parsed) answerParsed_(msg, parsed, { direct, text });
+      else answerByName_(msg, text, true);
+    }
   }
 
   // Bookkeeping after the reply so the user doesn't wait for sheet writes.
   rememberChat_(chat, msg.from);
+}
+
+/** Per-user rate limit: false = ignore this message (a private chat is told once). */
+function passLimit_(msg) {
+  const over = overLimit_(msg.from && msg.from.id, 'msg');
+  if (over === 1 && msg.chat.type === 'private') {
+    sendMessage_(msg.chat.id, tx_(langFor_(msg.chat, msg.from)).RATE_LIMIT, { replyTo: msg.message_id });
+  }
+  return over === 0;
+}
+
+/* ------------------------- Joining the bot (groups) ------------------------- */
+
+/** A Telegram user who has started the bot (has a private chat row). */
+function isMember_(from) {
+  return !!(from && chatRecord_(from.id).row);
+}
+
+/**
+ * Groups: someone who has not started the bot gets a "▶️ Start" button instead of
+ * the answer (t.me/bot?start=TTD — after Start the bot sends the result privately).
+ * Shown at most once per user per 6 h; otherwise the request is ignored.
+ * Returns true when the request was handled here (no answer should follow).
+ */
+function gateGroup_(msg, tickers) {
+  if (msg.chat.type === 'private' || isMember_(msg.from)) return false;
+  const me = cfg_('BOT_USERNAME');
+  if (!me) return false;
+  const cache = CacheService.getScriptCache();
+  const key = 'gate_' + msg.from.id;
+  if (cache.get(key)) return true;
+  cache.put(key, '1', LIMITS.CACHE_TTL);
+  const T = tx_(langFor_(msg.chat, msg.from));
+  const list = tickers.length ? tickers.slice(0, 5).join(', ') : '…';
+  sendMessage_(msg.chat.id, T.GATE_TEXT(escapeHtml_(list)), {
+    replyTo: msg.message_id,
+    keyboard: [[{ text: T.GATE_BUTTON, url: `https://t.me/${me}?start=${encodeStartPayload(tickers)}` }]],
+  });
+  return true;
 }
 
 /**
@@ -101,13 +143,81 @@ function answerParsed_(msg, parsed, opts) {
   if (parsed.soft && missing) return;
   // "apple", "trade desk": look like tickers but are company names.
   if (o.direct && missing && answerByName_(msg, o.text || '', false)) return;
+  if (gateGroup_(msg, parsed.tickers)) return;
 
   const lang = langFor_(msg.chat, msg.from);
-  const keyboard = msg.chat.type === 'private' && results.length === 1
-    ? watchKeyboard_(msg.chat, results[0].ticker, lang)
-    : null;
-  sendMessage_(msg.chat.id, formatResults_(results, lang), { replyTo, keyboard });
-  recordStats_(parsed.tickers);
+  if (results.length === 1 && results[0].status !== STATUS.NOT_FOUND) results[0].since = sinceDate_(results[0]);
+  sendMessage_(msg.chat.id, formatResults_(results, lang), { replyTo, keyboard: answerKeyboard_(msg.chat, results, lang) });
+  recordStats_(parsed.tickers, msg.from.id);
+}
+
+/** Private chats: 🔔 + 📤 under one ticker, 📤 under several. */
+function answerKeyboard_(chat, results, lang) {
+  if (chat.type !== 'private') return null;
+  if (results.length === 1) return watchKeyboard_(chat, results[0].ticker, lang);
+  return [[shareButton_(results.map((r) => r.ticker).join(' '), lang)]];
+}
+
+/** Opens the chat picker with "@bot TTD" typed: the result goes there through inline mode. */
+function shareButton_(query, lang) {
+  return { text: tx_(lang).SHARE_BTN, switch_inline_query: query };
+}
+
+/** /portfolio, or more than 10 tickers in a private chat: up to 50, summarised. */
+function answerPortfolio_(msg, text) {
+  const T = tx_(langFor_(msg.chat, msg.from));
+  const parsed = parseTickers(text, 'portfolio');
+  if (!parsed || parsed.error) {
+    sendMessage_(msg.chat.id, parsed && parsed.error === 'too_many' ? T.PORTFOLIO_TOO_MANY() : T.PORTFOLIO_USAGE,
+      { replyTo: msg.message_id });
+    return;
+  }
+  if (gateGroup_(msg, parsed.tickers)) return;
+  const lang = langFor_(msg.chat, msg.from);
+  sendMessage_(msg.chat.id, formatPortfolio_(lookupTickers_(parsed.tickers), lang), { replyTo: msg.message_id });
+  recordStats_(parsed.tickers, msg.from.id);
+}
+
+/**
+ * 💼 PORTFEL TAHLILI (12 ta)
+ * ✅ JOIZ: 8 / ❌ NOJOIZ: 2 / ⚠️ RO‘YXATDA YO‘Q: 2, share of JOIZ, then the non-JOIZ
+ * tickers with company names and the JOIZ ones compactly (⚠️ = not in the tradable list).
+ */
+function formatPortfolio_(results, lang) {
+  const T = tx_(lang);
+  const word = (s) => statusWord_(s, lang);
+  const order = [STATUS.NOT_HALAL, STATUS.CONFLICT, STATUS.DOUBTFUL, STATUS.NOT_FOUND, STATUS.HALAL];
+  const groups = {};
+  order.forEach((s) => (groups[s] = []));
+  results.forEach((r) => groups[r.status].push(r));
+  const halal = groups[STATUS.HALAL];
+  const notTradable = halal.filter(notTradable_);
+
+  let html = T.PORTFOLIO_HEADER(results.length) + '\n\n' +
+    [STATUS.HALAL, STATUS.NOT_HALAL, STATUS.DOUBTFUL, STATUS.CONFLICT, STATUS.NOT_FOUND]
+      .filter((s) => groups[s].length)
+      .map((s) => `${STATUS_ICON[s]} ${word(s)}: ${groups[s].length}`)
+      .join('\n');
+  if (notTradable.length) html += `\n⚠️ ${T.PORTFOLIO_NOT_TRADABLE}: ${notTradable.length}`;
+  html += '\n' + T.PORTFOLIO_SHARE(Math.round((halal.length * 100) / results.length));
+
+  order.forEach((s) => {
+    const list = groups[s];
+    if (!list.length) return;
+    let lines;
+    if (s === STATUS.HALAL) {
+      lines = [list.map((r) => escapeHtml_(r.ticker) + (notTradable_(r) ? ' ⚠️' : '')).join(' · ')];
+    } else if (s === STATUS.CONFLICT) {
+      lines = list.map((r) => escapeHtml_(r.ticker) + ': ' +
+        r.variants.map((v) => `${STATUS_ICON[v.status]} ${escapeHtml_(v.company || '—')}`).join(' / '));
+    } else {
+      lines = list.map((r) => (r.company ? `${escapeHtml_(r.ticker)} · ${escapeHtml_(r.company)}` : escapeHtml_(r.ticker)));
+    }
+    html += `\n\n${STATUS_ICON[s]} ${word(s)}:\n` + lines.join('\n');
+  });
+  if (groups[STATUS.NOT_FOUND].length) html += '\n\n' + T.NOT_FOUND_NOTE_MANY;
+  if (notTradable.length) html += '\n\n' + T.TRADE_WARN_MANY;
+  return html;
 }
 
 /**
@@ -121,11 +231,10 @@ function answerByName_(msg, text, reportNone) {
     if (reportNone) sendMessage_(msg.chat.id, tx_(lang).NO_TICKER, { replyTo: msg.message_id });
     return false;
   }
-  const keyboard = msg.chat.type === 'private' && hits.length === 1
-    ? watchKeyboard_(msg.chat, hits[0].ticker, lang)
-    : null;
-  sendMessage_(msg.chat.id, formatResults_(hits, lang, tx_(lang).NAME_HEADER), { replyTo: msg.message_id, keyboard });
-  recordStats_(hits.map((h) => h.ticker));
+  if (gateGroup_(msg, hits.map((h) => h.ticker))) return true;
+  sendMessage_(msg.chat.id, formatResults_(hits, lang, tx_(lang).NAME_HEADER),
+    { replyTo: msg.message_id, keyboard: answerKeyboard_(msg.chat, hits, lang) });
+  recordStats_(hits.map((h) => h.ticker), msg.from.id);
   return true;
 }
 
@@ -150,7 +259,8 @@ function formatResults_(results, lang, header) {
     if (r.status === STATUS.CONFLICT) {
       return [head(r)].concat(variantLines(r, '')).join('\n') + '\n\n' + T.CONFLICT_NOTE;
     }
-    const one = r.company ? head(r) + '\n' + escapeHtml_(r.company) : head(r);
+    let one = r.company ? head(r) + '\n' + escapeHtml_(r.company) : head(r);
+    if (r.since) one += '\n' + T.SINCE(word(r.status), r.since);
     return notTradable_(r) ? one + '\n\n' + T.TRADE_WARN : one;
   }
 
@@ -190,8 +300,19 @@ function handleCommand_(msg, text, isPrivate) {
         replyTo: isPrivate ? null : replyTo,
         keyboard: miniAppKeyboard_(isPrivate, lang),
       });
+      // t.me/bot?start=TTD (the group / inline "Start" button): answer the tickers now.
+      const asked = command === 'start' && isPrivate ? decodeStartPayload(args) : [];
+      if (asked.length) answerParsed_(msg, { tickers: asked }, { direct: true, text: asked.join(' ') });
       return;
     }
+    case 'portfolio':
+    case 'portfel':
+      answerPortfolio_(msg, args);
+      return;
+    case 'history':
+    case 'tarix':
+      handleHistoryCommand_(msg, args);
+      return;
     case 'check':
       // /check accepts plain tickers in groups too: the command itself is the request.
       answerParsed_(msg, parseTickers(args, 'private') || { error: 'none' }, { direct: true, text: args });
@@ -248,42 +369,6 @@ const LANG_KEYBOARD_ = Object.freeze([[
 function isChatAdmin_(chatId, userId) {
   const res = tg_('getChatMember', { chat_id: chatId, user_id: userId });
   return !!(res.ok && ['creator', 'administrator'].indexOf(res.result.status) !== -1);
-}
-
-/* ---------------------------------- Stats ----------------------------------- */
-
-/**
- * Counters for /stats and /top: requests, tickers checked, and how often each
- * ticker was asked (this week, last week, all time; the rarest are dropped).
- */
-function recordStats_(tickers) {
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(3000)) return; // never delay the webhook for a counter
-  try {
-    const props = PropertiesService.getScriptProperties();
-    const stats = JSON.parse(props.getProperty('STATS') || '{"requests":0,"tickers":0}');
-    stats.requests++;
-    stats.tickers += tickers.length;
-
-    const week = isoWeek(new Date());
-    let cur = JSON.parse(props.getProperty('TOP_WEEK') || '{"w":"","c":{}}');
-    if (cur.w !== week) {
-      if (cur.w) props.setProperty('TOP_PREV', JSON.stringify(cur));
-      cur = { w: week, c: {} };
-    }
-    cur.c = bumpCounts(cur.c, tickers, LIMITS.TOP_CAP);
-    const all = bumpCounts(JSON.parse(props.getProperty('TOP_ALL') || '{}'), tickers, LIMITS.TOP_CAP);
-
-    props.setProperties({ STATS: JSON.stringify(stats), TOP_WEEK: JSON.stringify(cur), TOP_ALL: JSON.stringify(all) });
-  } catch (err) {
-    console.warn('recordStats_ failed: ' + err);
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-function readStats_() {
-  return JSON.parse(PropertiesService.getScriptProperties().getProperty('STATS') || '{"requests":0,"tickers":0}');
 }
 
 /** web_app buttons only work in private chats; groups get a plain link. */

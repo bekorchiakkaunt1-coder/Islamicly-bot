@@ -72,9 +72,10 @@ function watchKeyboard_(chat, ticker, lang) {
 
 function toggleKeyboard_(ticker, watched, lang) {
   const T = tx_(lang);
-  return [[watched
-    ? { text: T.UNWATCH_BTN, callback_data: 'u:' + ticker }
-    : { text: T.WATCH_BTN, callback_data: 'w:' + ticker }]];
+  return [[
+    watched ? { text: T.UNWATCH_BTN, callback_data: 'u:' + ticker } : { text: T.WATCH_BTN, callback_data: 'w:' + ticker },
+    shareButton_(ticker, lang),
+  ]];
 }
 
 /** /mylist message: statuses of the watched tickers + a ❌ button per ticker. */

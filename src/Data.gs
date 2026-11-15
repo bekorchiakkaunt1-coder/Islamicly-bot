@@ -283,6 +283,9 @@ function importDatabaseText_(text, tradable) {
   const meta = replaceStocks_(rows);
   const after = statusMap_(rebuildIndex_(false));
   const first = !Object.keys(before).length;
+  // Every status change (history); the watch alerts use the watched ones only.
+  const keys = Object.keys(Object.assign({}, before, after));
+  const changes = first ? {} : watchChanges(before, after, keys);
   let watchChanged = 0;
   if (!first) {
     try {
@@ -292,7 +295,7 @@ function importDatabaseText_(text, tradable) {
       console.error('queueWatchAlerts_: ' + (err && err.stack ? err.stack : err));
     }
   }
-  return { meta, skipped, extras, watchChanged, diff: first ? null : diffIndexes(before, after) };
+  return { meta, skipped, extras, watchChanged, changes, diff: first ? null : diffIndexes(before, after) };
 }
 
 /**
@@ -338,7 +341,7 @@ function importFromDrive() {
   const tradable = loadTradable_();
   const result = importDatabaseText_(file.getBlob().getDataAsString('UTF-8'), tradable);
   result.fileName = file.getName();
-  applyDatabaseDate_(result, extractFileDate(result.fileName), tradable);
+  finishImport_(result, extractFileDate(result.fileName), tradable);
   const m = result.meta;
   console.log(`${result.fileName}: ${m.halal} joiz, ${m.notHalal} nojoiz, ${m.conflict} ikki xil, ${result.skipped} o‘tkazildi`);
   if (tradable) {
@@ -350,16 +353,22 @@ function importFromDrive() {
 }
 
 /**
- * The date users see comes from the file names ("29.09.2026.txt"): DATABASE_DATE is set to it.
+ * After an import: the date users see comes from the file names ("29.09.2026.txt"):
+ * DATABASE_DATE is set to it; then the status changes go to the History sheet.
  * result.dates.mismatch is true when the two files carry different dates (one of them was
  * not updated) — /update then does not notify the users.
  * Without a date in the TXT name the DATABASE_DATE property (or the import date) is used as before.
  */
-function applyDatabaseDate_(result, txtDate, tradable) {
+function finishImport_(result, txtDate, tradable) {
   const csvDate = tradable ? tradable.date : null;
   if (txtDate) setCfg_('DATABASE_DATE', txtDate);
   result.dates = { txt: txtDate, csv: csvDate, mismatch: !!(txtDate && csvDate && txtDate !== csvDate) };
   result.tradable = tradable ? { name: tradable.name, count: tradable.count } : null;
+  try {
+    result.historyCount = recordHistory_(result.changes, databaseDate_(result.meta));
+  } catch (err) {
+    console.error('recordHistory_: ' + (err && err.stack ? err.stack : err));
+  }
 }
 
 /* ---------- Functions called from the Mini App via google.script.run ---------- */

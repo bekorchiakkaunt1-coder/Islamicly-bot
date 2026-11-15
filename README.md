@@ -241,6 +241,35 @@ node tests/flow.test.js   # dist/Code.gs: to‘liq oqimlar, Apps Script xizmatla
 3. `setBotUi` — ikki tilli menyu va tavsif.
 4. @BotFather’da `/setinline`.
 
+## Yangi imkoniyatlar (16.11.2026, 2-qism)
+
+### 📜 Status tarixi
+- Har import o‘zgargan tickerlarni `History` varag‘iga yozadi (Date | Ticker | Old | New | ImportedAt).
+- `/history TTD` (`/tarix`) — tickerning tarixi. Bitta ticker javobida: `📅 13.11.2026 dan beri JOIZ`.
+- Tarix birinchi importdan (`HISTORY_START`) boshlab yuritiladi; admin hisobotida "📜 Tarixga yozildi: N".
+
+### 💼 Portfel
+- `/portfolio TTD AAPL …` (`/portfel`) yoki shaxsiy chatda 10 tadan ko‘p ticker — 50 tagacha.
+- Javob: har status soni, joiz ulushi (soni bo‘yicha), nojoizlar kompaniya nomi bilan, joizlar qisqa (⚠️ = savdo ro‘yxatida yo‘q).
+
+### 📤 Ulashish
+- Shaxsiy chatdagi javob ostida: bitta tickerda 🔔 + 📤, bir nechtasida 📤. Inline orqali istalgan chatga yuboradi.
+
+### ▶️ Botga a’zo qilish
+- Botni ishga tushirmagan odam guruhda ticker so‘rasa yoki inline ishlatsa, natija o‘rniga "▶️ Botni ishga tushirish"
+  tugmasi chiqadi (`t.me/Islamiclybot?start=TTD_BRK-B`). Start bosilganda bot natijani shaxsiy chatda yuboradi.
+- Guruhda bitta odamga 6 soatda bir marta; qolgan so‘rovlariga jim.
+
+### ⏳ Spamdan himoya
+- Bir foydalanuvchi daqiqasiga 20 ta xabar (inline — 60 ta). Oshsa bir marta ogohlantiriladi, keyin jim. Admin cheklanmaydi.
+
+### 📊 Statistika va hisobotlar (admin)
+- `/top kun · kecha · hafta · oy · hammasi` — yangi va faol foydalanuvchilar, so‘rovlar, eng ko‘p so‘ralgan tickerlar,
+  "ro‘yxatda yo‘q, lekin so‘ralgan", eng faol foydalanuvchilar, kuzatuv, baza sanasi.
+- Har kuni 09:00 (Seul) — kechagi hisobot; dushanba — o‘tgan hafta; oyning 1-kuni — o‘tgan oy (`dailyReport` trigger).
+- Baza 8 kundan eskirsa, ertalabki hisobot boshida eslatma. `/report` — hisobotni hozir olish.
+- Deploydan keyin bir marta: `installTriggers`, `setBotUi`.
+
 ## Webhook nazoratchisi (watchdog)
 
 2026-yil 20-oktabr atrofida webhook tashqaridan o‘chirildi (`getWebhookInfo` → `url: ""`): Telegram xabarlarni

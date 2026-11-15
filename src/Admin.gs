@@ -6,7 +6,8 @@
  *   /stats              database size, request counters, users
  *   /update             /reload + send the "Ro‘yxat yangilandi" notice to everyone
  *                       (not when the two files carry different dates)
- *   /top                most asked tickers: this week, last week, all time, not in the list
+ *   /top [kun|kecha|hafta|oy|hammasi]  period report: users, requests, top tickers and users
+ *   /report             the daily report (Stats.gs) right now
  *   /broadcast <text>   send a message (HTML allowed) to all users and groups
  *   /cancel             stop a running broadcast and watch alerts
  *   send a .txt/.csv    replace the database without Drive
@@ -76,7 +77,10 @@ function handleAdminCommand_(command, args, msg) {
       return;
     }
     case 'top':
-      sendMessage_(chatId, formatTop_(), { replyTo });
+      sendMessage_(chatId, formatTop_(args), { replyTo });
+      return;
+    case 'report':
+      dailyReport(); // the 09:00 report, now
       return;
     case 'broadcast':
       if (!args) sendMessage_(chatId, 'Foydalanish: <code>/broadcast matn</code>', { replyTo });
@@ -91,7 +95,8 @@ function handleAdminCommand_(command, args, msg) {
     }
     default:
       sendMessage_(chatId,
-        'Admin buyruqlari:\n/reload /health /stats /top\n/update — yangilash + hammaga xabar\n' +
+        'Admin buyruqlari:\n/reload /health /stats\n/top kun · kecha · hafta · oy · hammasi\n' +
+        '/report — kunlik hisobotni hozir yuborish\n/update — yangilash + hammaga xabar\n' +
         '/broadcast matn\n/cancel',
         { replyTo });
   }
@@ -119,6 +124,7 @@ function formatSources_(result) {
   } else if (result.tradable && !d.csv) {
     out += '\n⚠️ Savdo ro‘yxati sanasi aniqlanmadi (fayl nomida sana yo‘q)';
   }
+  if (result.historyCount) out += `\n📜 Tarixga yozildi: ${result.historyCount} ta o‘zgarish`;
   if (result.watchChanged) {
     out += `\n🔔 Kuzatuvdagi ${result.watchChanged} ta tickerning statusi o‘zgardi — egalariga xabar yuborilmoqda`;
   }
@@ -196,33 +202,6 @@ function dbUpdatedTexts_(meta) {
   return out;
 }
 
-/** /top: most asked tickers with their current status. */
-function formatTop_() {
-  const props = PropertiesService.getScriptProperties();
-  const week = JSON.parse(props.getProperty('TOP_WEEK') || '{"w":"","c":{}}');
-  const prev = JSON.parse(props.getProperty('TOP_PREV') || '{"w":"","c":{}}');
-  const all = JSON.parse(props.getProperty('TOP_ALL') || '{}');
-  if (!Object.keys(all).length) return '🔥 Hali statistika yo‘q — foydalanuvchilar ticker so‘rashi bilan to‘lib boradi.';
-
-  const thisWeek = week.w === isoWeek(new Date()) ? topCounts(week.c, 10) : [];
-  const lastWeek = topCounts(week.w === isoWeek(new Date()) ? prev.c : week.c, 5);
-  const allTime = topCounts(all, 10);
-  const status = {};
-  lookupTickers_(Object.keys(all)).forEach((r) => (status[r.ticker] = r.status));
-
-  const line = (p, i) => `${i + 1}. ${STATUS_ICON[status[p[0]]] || '•'} ${escapeHtml_(p[0])} — ${p[1]}`;
-  const missing = topCounts(all, LIMITS.TOP_CAP).filter((p) => status[p[0]] === STATUS.NOT_FOUND).slice(0, 10);
-
-  let out = '🔥 Eng ko‘p so‘ralgan tickerlar\n';
-  out += `\n📅 Bu hafta (${isoWeek(new Date())}):\n` + (thisWeek.length ? thisWeek.map(line).join('\n') : '—');
-  if (lastWeek.length) out += '\n\n⏮ O‘tgan hafta: ' + lastWeek.map((p) => `${escapeHtml_(p[0])} ${p[1]}`).join(' · ');
-  out += '\n\n🏆 Barcha vaqt:\n' + allTime.map(line).join('\n');
-  if (missing.length) {
-    out += '\n\n❓ Ro‘yxatda yo‘q, lekin so‘ralgan:\n' + missing.map((p) => `${escapeHtml_(p[0])} ${p[1]}`).join(' · ');
-  }
-  return out + '\n\nℹ️ Hisob 16.11.2026 dan boshlangan.';
-}
-
 /* ------------------------------- CSV import ------------------------------- */
 
 function importCsvDocument_(msg) {
@@ -245,7 +224,7 @@ function importCsvDocument_(msg) {
   try {
     const tradable = loadTradable_();
     result = importDatabaseText_(UrlFetchApp.fetch(url).getBlob().getDataAsString('UTF-8'), tradable);
-    applyDatabaseDate_(result, extractFileDate(doc.file_name), tradable);
+    finishImport_(result, extractFileDate(doc.file_name), tradable);
   } catch (err) {
     sendMessage_(chatId, '❗ ' + escapeHtml_(err.message || err), { replyTo });
     return;

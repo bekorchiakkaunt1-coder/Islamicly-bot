@@ -34,6 +34,8 @@ const TEXTS = Object.freeze({
       'Yozish usullari:\nTTD\n$TTD\n#TTD#\n/check TTD\nApple — kompaniya nomi\n\n' +
       'Bir nechta ticker (10 tagacha):\nTTD, AAPL, MSFT\n\n' +
       '🔔 Kuzatuv: /watch TTD — status o‘zgarsa xabar beraman. Ro‘yxatingiz: /mylist\n' +
+      '💼 Portfel: /portfolio TTD AAPL MSFT … (50 tagacha)\n' +
+      '📜 Status tarixi: /history TTD\n' +
       (bot ? `💬 Istalgan chatda: @${bot} TTD\n` : '') +
       '🌐 Til / Язык: /lang',
     NOT_FOUND_NOTE:
@@ -82,6 +84,25 @@ const TEXTS = Object.freeze({
     LANG_SET: '✅ Til: o‘zbekcha',
     LANG_GROUP_ADMIN: 'Guruh tilini faqat guruh adminlari o‘zgartira oladi.',
 
+    SHARE_BTN: '📤 Ulashish',
+    SINCE: (word, date) => `📅 ${date} dan beri ${word}`,
+    HISTORY_USAGE: 'Ticker status tarixi: /history TTD',
+    HISTORY_HEADER: (t) => `📜 ${t} — status tarixi`,
+    HISTORY_NOW: (line) => `Hozir: ${line}`,
+    HISTORY_NONE: (start) => `O‘zgarish qayd etilmagan. Tarix ${start} dan yuritiladi.`,
+    PORTFOLIO_USAGE:
+      'Portfelingizdagi tickerlarni yuboring (50 tagacha):\n/portfolio TTD AAPL MSFT NVDA\n\n' +
+      'Yoki shunchaki 10 tadan ko‘p tickerni bitta xabarda yozing.',
+    PORTFOLIO_TOO_MANY: () => `⚠️ Portfel tekshiruvida ko‘pi bilan ${INPUT.MAX_PORTFOLIO} ta ticker.`,
+    PORTFOLIO_HEADER: (n) => `💼 PORTFEL TAHLILI (${n} ta)`,
+    PORTFOLIO_SHARE: (pct) => `Joiz ulushi (soni bo‘yicha): ${pct}%`,
+    PORTFOLIO_NOT_TRADABLE: 'Joiz, lekin savdo ro‘yxatida yo‘q',
+    RATE_LIMIT: '⏳ Juda ko‘p so‘rov. Bir daqiqadan keyin qayta urinib ko‘ring.',
+    GATE_TEXT: (list) =>
+      `🔒 ${list} natijasini ko‘rish uchun botni ishga tushiring — Start bosishingiz bilan natijani shaxsiy chatda yuboraman.`,
+    GATE_BUTTON: '▶️ Botni ishga tushirish',
+    INLINE_GATE: '▶️ Natija uchun botni ishga tushiring',
+
     INLINE_BUTTON: 'Botni ochish',
     INLINE_ALL: (n) => `📋 Hammasi (${n} ta)`,
 
@@ -92,6 +113,8 @@ const TEXTS = Object.freeze({
       ['watch', 'Kuzatuvga qo‘shish: /watch TTD'],
       ['unwatch', 'Kuzatuvdan olib tashlash'],
       ['mylist', 'Kuzatuv ro‘yxatim'],
+      ['portfolio', 'Portfelni tekshirish (50 tagacha)'],
+      ['history', 'Ticker status tarixi: /history TTD'],
       ['lang', 'Til / Язык'],
       ['help', 'Qanday ishlatish'],
     ],
@@ -108,6 +131,8 @@ const TEXTS = Object.freeze({
       'Способы:\nTTD\n$TTD\n#TTD#\n/check TTD\nApple — название компании\n\n' +
       'Несколько тикеров (до 10):\nTTD, AAPL, MSFT\n\n' +
       '🔔 Отслеживание: /watch TTD — сообщу, если статус изменится. Ваш список: /mylist\n' +
+      '💼 Портфель: /portfolio TTD AAPL MSFT … (до 50)\n' +
+      '📜 История статуса: /history TTD\n' +
       (bot ? `💬 В любом чате: @${bot} TTD\n` : '') +
       '🌐 Til / Язык: /lang',
     NOT_FOUND_NOTE:
@@ -156,6 +181,25 @@ const TEXTS = Object.freeze({
     LANG_SET: '✅ Язык: русский',
     LANG_GROUP_ADMIN: 'Язык группы могут менять только админы группы.',
 
+    SHARE_BTN: '📤 Поделиться',
+    SINCE: (word, date) => `📅 ${word} с ${date}`,
+    HISTORY_USAGE: 'История статуса тикера: /history TTD',
+    HISTORY_HEADER: (t) => `📜 ${t} — история статуса`,
+    HISTORY_NOW: (line) => `Сейчас: ${line}`,
+    HISTORY_NONE: (start) => `Изменений не было. История ведётся с ${start}.`,
+    PORTFOLIO_USAGE:
+      'Отправьте тикеры из вашего портфеля (до 50):\n/portfolio TTD AAPL MSFT NVDA\n\n' +
+      'Или просто напишите больше 10 тикеров в одном сообщении.',
+    PORTFOLIO_TOO_MANY: () => `⚠️ В проверке портфеля не больше ${INPUT.MAX_PORTFOLIO} тикеров.`,
+    PORTFOLIO_HEADER: (n) => `💼 АНАЛИЗ ПОРТФЕЛЯ (${n})`,
+    PORTFOLIO_SHARE: (pct) => `Доля халяль (по количеству): ${pct}%`,
+    PORTFOLIO_NOT_TRADABLE: 'Халяль, но нет в списке торгуемых',
+    RATE_LIMIT: '⏳ Слишком много запросов. Попробуйте через минуту.',
+    GATE_TEXT: (list) =>
+      `🔒 Чтобы увидеть результат по ${list}, запустите бота — после нажатия «Start» пришлю результат в личный чат.`,
+    GATE_BUTTON: '▶️ Запустить бота',
+    INLINE_GATE: '▶️ Запустите бота, чтобы увидеть результат',
+
     INLINE_BUTTON: 'Открыть бота',
     INLINE_ALL: (n) => `📋 Все (${n})`,
 
@@ -166,6 +210,8 @@ const TEXTS = Object.freeze({
       ['watch', 'Отслеживать: /watch TTD'],
       ['unwatch', 'Убрать из отслеживания'],
       ['mylist', 'Мой список отслеживания'],
+      ['portfolio', 'Проверить портфель (до 50)'],
+      ['history', 'История статуса: /history TTD'],
       ['lang', 'Til / Язык'],
       ['help', 'Как пользоваться'],
     ],

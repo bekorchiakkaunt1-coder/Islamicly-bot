@@ -4,7 +4,7 @@
  *   2. Deploy → New deployment → Web app (Execute as: Me, Access: Anyone)
  *   3. setupWebhook()    — points Telegram to the Web App (getWebhookInfo / deleteWebhook)
  *   4. setBotUi()        — command list + Mini App menu button
- *   5. installTriggers() — cache refresh every 4 hours + webhook watchdog every 15 min
+ *   5. installTriggers() — cache refresh every 4 h, webhook watchdog every 15 min, admin report 09:00
  *   6. importFromDrive() — loads the database from CSV_FILE_ID (+ TRADABLE_FILE_ID); later: /update in the bot
  * All of them are safe to run again.
  */
@@ -92,13 +92,15 @@ function setBotUi() {
 
 function installTriggers() {
   ScriptApp.getProjectTriggers()
-    .filter((t) => ['rebuildCache', 'checkWebhook'].indexOf(t.getHandlerFunction()) !== -1)
+    .filter((t) => ['rebuildCache', 'checkWebhook', 'dailyReport'].indexOf(t.getHandlerFunction()) !== -1)
     .forEach((t) => ScriptApp.deleteTrigger(t));
   // Cache TTL is 6 h; refreshing every 4 h means users never hit a cold cache.
   ScriptApp.newTrigger('rebuildCache').timeBased().everyHours(4).create();
   // Puts the webhook back if something removes it (see Watchdog.gs).
   ScriptApp.newTrigger('checkWebhook').timeBased().everyMinutes(15).create();
-  console.log('Triggerlar o‘rnatildi: rebuildCache har 4 soatda, checkWebhook har 15 daqiqada');
+  // Admin report every morning (weekly on Monday, monthly on the 1st) — Stats.gs.
+  ScriptApp.newTrigger('dailyReport').timeBased().atHour(9).nearMinute(0).everyDays(1).inTimezone(REPORT_TZ).create();
+  console.log('Triggerlar o‘rnatildi: rebuildCache har 4 soatda, checkWebhook har 15 daqiqada, dailyReport 09:00 (Seul)');
 }
 
 /** Quick self-test from the editor: looks up a few tickers from the current cache. */

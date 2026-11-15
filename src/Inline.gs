@@ -8,7 +8,20 @@
 function handleInlineQuery_(q) {
   const lang = userLang_(q.from);
   const T = tx_(lang);
-  const results = inlineResults_(String(q.query || '').trim());
+  const text = String(q.query || '').trim();
+  if (!isMember_(q.from)) {
+    // Not started the bot yet: only the "Start" button; after Start the bot answers privately.
+    const parsed = text ? parseTickers(text, 'private') : null;
+    tg_('answerInlineQuery', {
+      inline_query_id: q.id,
+      results: [],
+      cache_time: 0,
+      is_personal: true,
+      button: { text: T.INLINE_GATE, start_parameter: encodeStartPayload(parsed && parsed.tickers ? parsed.tickers : []) },
+    });
+    return;
+  }
+  const results = inlineResults_(text);
 
   const articles = results.slice(0, 10).map((r) => inlineArticle_(r, lang));
   if (results.length > 1 && results.length <= INPUT.MAX_TICKERS && results.every((r) => r.exact)) {

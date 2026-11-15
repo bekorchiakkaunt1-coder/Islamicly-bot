@@ -23,7 +23,7 @@
 const BOT_NAME = 'Joiz Tekshiruv';
 const DB_SHEET_NAME = 'Joiz Tekshiruv — baza';
 
-const SHEETS = Object.freeze({ STOCKS: 'Stocks', USERS: 'Users' });
+const SHEETS = Object.freeze({ STOCKS: 'Stocks', USERS: 'Users', HISTORY: 'History' });
 
 const LIMITS = Object.freeze({
   CACHE_TTL: 21600, // 6 h, CacheService maximum
