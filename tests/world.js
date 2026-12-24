@@ -92,11 +92,11 @@ function world(extraProps) {
     const method = req.url.split('/').pop();
     const body = JSON.parse(req.payload);
     sent.push({ method, body });
-    if (method === 'getChatMember') return ok({ status: body.user_id === 1 ? 'administrator' : 'member' });
     if (opts.telegram && opts.telegram[method]) {
       const custom = opts.telegram[method](body);
       if (custom) return { getResponseCode: () => custom.error_code || 200, getContentText: () => JSON.stringify(custom) };
     }
+    if (method === 'getChatMember') return ok({ status: body.user_id === 1 ? 'administrator' : 'member' });
     return ok(method === 'sendMessage' ? { message_id: 99 } : true);
   };
   const ctx = {

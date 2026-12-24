@@ -93,7 +93,7 @@ texnik xato — `⚠️ Vaqtinchalik xatolik…` (tafsilot faqat Apps Script Exe
 | `/reload` | admin | `CSV_FILE_ID` (+ `TRADABLE_FILE_ID`) dagi fayllarni qayta o‘qish + oldingi ro‘yxatga nisbatan o‘zgarishlar |
 | `/health` | admin | Bot, CSV fayl va baza holati |
 | `/stats` | admin | Joiz tickerlar, jami so‘rovlar, tekshirilgan tickerlar, foydalanuvchilar |
-| `/update` | admin | `/reload` + hammaga "✅ Ro‘yxat yangilandi" xabari (ikki fayl sanasi mos bo‘lmasa xabar yuborilmaydi) |
+| `/update` | admin | `/reload` + hammaga (va kanalga) haftalik o‘zgarishlar. Ikki fayl sanasi mos bo‘lmasa yoki 300 tadan ko‘p status o‘zgarsa yuborilmaydi (`/update baribir` — 300 cheklovisiz) |
 | `/broadcast matn` | admin | Hammaga xabar (avval sizga namuna keladi) |
 | `/cancel` | admin | Yuborishni to‘xtatish |
 | `.txt` / `.csv` fayl | admin | Drive’siz bazani almashtirish |
@@ -152,6 +152,10 @@ npm i -g @google/clasp && clasp login
 clasp create --type standalone --title "Ticker joizlik bot" --rootDir src
 clasp push
 ```
+**Mavjud botni yangilash (Mac, bitta buyruq):** `bash tools/install-mac.sh SCRIPT_ID`. Skript eski kodni
+`~/joiz-bot-zaxira` ga saqlaydi, yangisini yuklaydi, ruxsat berishingizni kutadi va mavjud deploy’ni yangilaydi (URL o‘zgarmaydi).
+Node.js 20+ va [Apps Script API: On](https://script.google.com/home/usersettings) kerak.
+
 **Yoki clasp’siz (brauzerda):** `dist/` dagi 4 ta faylni nusxalang — `Code.gs` (hamma kod bitta faylda),
 `MiniApp.html` va `AdminPage.html` (Files → + → HTML, nomlari aynan `MiniApp` va `AdminPage`) hamda `appsscript.json`
 (Project Settings → "Show appsscript.json" ni yoqing). `dist/` ni `node tools/build.js` yaratadi —
@@ -312,6 +316,18 @@ faqat muharrirdagi ega va loyiha triggerlari ishga tushiradi. Yangi ochiq funksi
 3. Deploy → Manage deployments → Edit → **New version**.
 4. `setBotUi` va `installTriggers` ni ishga tushiring, botga `/admin` yozing.
 5. Tizim → **Profillarni yangilash** (eski userlar uchun bir marta).
+
+## Joiz muqobil va haftalik o‘zgarishlar (24.12.2026)
+
+### 🔄 Shu sektordagi joizlar
+- Shaxsiy chatda bitta NOJOIZ ticker javobi ostidagi tugma: shu sektordan 8 tagacha joiz aksiya.
+- Avval botda ko‘p so‘ralganlar, keyin taniqli yirik kompaniyalar (`WELL_KNOWN_`, `Data.gs`; faqat tartib uchun, status bazadan).
+  Savdo ro‘yxatida yo‘qlari ko‘rsatilmaydi. Tugma bazada sektori bor tickerlarda chiqadi.
+
+### 📣 Haftalik xabar va kanal
+- `/update` hammaga shu baza sanasidagi NOJOIZ → JOIZ va JOIZ → NOJOIZ o‘zgarishlarini yuboradi (har biridan 10 tagacha).
+  Ma’lumot `History` varag‘idan olinadi, shuning uchun avval `/reload` qilsangiz ham yo‘qolmaydi. **Fayl nomidagi sana har hafta yangi bo‘lishi shart.**
+- Kanal: botni kanalga admin qiling, keyin `/admin` → Tizim → Kanal → `@kanal`. Bitta sana uchun bitta post chiqadi.
 
 ## Webhook nazoratchisi (watchdog)
 

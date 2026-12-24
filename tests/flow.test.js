@@ -297,6 +297,98 @@ const cases = [
     assert.equal(out.length, 1);
     assert.ok(!/Baza \d+ kundan/.test(out[0].body.text));
   }],
+  ['NOJOIZ answer: JOIZ stocks of the same sector, asked first, never untradable or NOJOIZ ones', () => {
+    const w = world();
+    const add = (t, status, sector, trade) => w.stocks.data.push([t, status, t + ' Inc', sector, '', trade]);
+    add('V', 'Compliant', 'Financial', 'Y'); // well known
+    add('ZED', 'Compliant', 'Financial', 'Y'); // will be asked
+    add('OBSC', 'Compliant', 'Financial', 'Y'); // nobody knows it: not offered
+    add('MA', 'Compliant', 'Financial', 'N'); // not tradable
+    add('BLK', 'Non Compliant', 'Financial', '');
+    add('MSFT', 'Compliant', 'Technology', 'Y'); // another sector
+    w.post(w.pm({ id: 8 }, 'zed'));
+    const u = { id: 7, first_name: 'A' };
+    const answer = replies(w.post(w.pm(u, 'jpm')))[0].body;
+    assert.deepEqual(answer.reply_markup.inline_keyboard.map((r) => r.map((b) => b.callback_data || 'share')), [['w:JPM', 'share'], ['a:JPM']]);
+    const press = (from, data) => w.post({ callback_query: { id: 'c', from, data, message: { message_id: 5, chat: { id: from.id, type: 'private' } } } });
+    let out = press(u, 'a:JPM');
+    assert.ok(out.some((s) => s.method === 'answerCallbackQuery'));
+    assert.equal(replies(out)[0].body.text, '🔄 JPM bilan bir sektordagi joiz aksiyalar (Financial):\n\n✅ ZED · ZED Inc\n✅ V · V Inc\n\n' + w.ctx.tx_('uz').ALT_FOOTER);
+    assert.match(replies(press(w.ru, 'a:JPM'))[0].body.text, /Халяль акции из того же сектора/);
+    // 🔔 keeps the second row; JOIZ answers and groups do not get the button.
+    out = press(u, 'w:JPM');
+    assert.deepEqual(out.find((s) => s.method === 'editMessageReplyMarkup').body.reply_markup.inline_keyboard.map((r) => r[0].callback_data), ['u:JPM', 'a:JPM']);
+    assert.equal(replies(w.post(w.pm(u, 'ttd')))[0].body.reply_markup.inline_keyboard.length, 1);
+    assert.match(replies(press(u, 'a:DOW'))[0].body.text, /topilmadi/); // two companies: no single sector
+  }],
+  ['cache written by the previous version (no sector): answers work, no 🔄 button', () => {
+    const w = world();
+    w.post(w.pm({ id: 7 }, 'jpm'));
+    for (const [k, v] of w.cache) {
+      if (/^idx_.+_[A-Z]$/.test(k)) w.cache.set(k, v.split('\n').map((l) => l.split('\t').slice(0, 4).join('\t')).join('\n'));
+    }
+    const b = replies(w.post(w.pm({ id: 7 }, 'jpm')))[0].body;
+    assert.match(b.text, /JPM — NOJOIZ\nJPMorgan/);
+    assert.equal(b.reply_markup.inline_keyboard.length, 1);
+  }],
+  ['/update after /reload still carries the week\'s changes; channel post once per date', () => {
+    const w = world({ CSV_FILE_ID: 'f', CHANNEL_ID: '@kanal' });
+    w.post(w.pm(w.ru, 'ttd'));
+    const names = { TTD: 'Non Compliant', AAPL: 'Compliant', JPM: 'Compliant', XYZ: 'Compliant', APLE: 'Compliant', DOW: 'Compliant' };
+    const file = { name: '18.12.2026.txt' };
+    w.ctx.MimeType = {};
+    w.ctx.DriveApp = { getFileById: () => ({
+      getMimeType: () => 'text/plain', getName: () => file.name,
+      getBlob: () => ({ getDataAsString: () => 'Ticker,Status,Company\n' + Object.keys(names).map((t) => `${t},${names[t]},${t} Inc`).join('\n') }),
+    }) };
+    const admin = { id: 1 };
+    assert.ok(!w.post(w.pm(admin, '/reload')).some((s) => s.body.chat_id === '@kanal'), '/reload posts nothing');
+    let out = replies(w.post(w.pm(admin, '/update')));
+    const post = out.filter((m) => m.body.chat_id === '@kanal');
+    assert.equal(post.length, 1);
+    assert.equal(post[0].body.text, '✅ Ro‘yxat yangilandi\n📅 Sana: 18.12.2026\n\n🟢 Joiz bo‘ldi (1): JPM\n🔴 Joizlikdan chiqdi (1): TTD');
+    assert.equal(post[0].body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/Islamiclybot?start=src-kanal');
+    assert.match(out[out.length - 1].body.text, /Kanalga post chiqdi/);
+    w.reset();
+    w.sent.length = 0;
+    w.ctx.runBroadcast();
+    const toRu = replies(w.sent).filter((m) => m.body.chat_id === '100').map((m) => m.body.text);
+    assert.ok(toRu.some((t) => /Стали халяль \(1\): JPM\n🔴 Перестали быть халяль \(1\): TTD[\s\S]*\/watch/.test(t)));
+
+    out = replies(w.post(w.pm(admin, '/update')));
+    assert.equal(out.filter((m) => m.body.chat_id === '@kanal').length, 0);
+    assert.match(out[out.length - 1].body.text, /takrorlanmadi/);
+    w.post(w.pm(admin, '/cancel'));
+
+    // The channel refuses: users still get the notice, the admin is told, the next try posts.
+    file.name = '25.12.2026.txt';
+    names.TTD = 'Compliant';
+    w.opts.telegram = { sendMessage: (b) => (b.chat_id === '@kanal' ? { ok: false, error_code: 403, description: 'Forbidden: not a member' } : null) };
+    out = replies(w.post(w.pm(admin, '/update')));
+    assert.match(out[out.length - 1].body.text, /Kanalga post chiqmadi: Forbidden/);
+    assert.ok('BC_JOB' in w.props);
+    w.opts.telegram = null;
+    assert.equal(replies(w.post(w.pm(admin, '/update'))).filter((m) => m.body.chat_id === '@kanal').length, 1);
+  }],
+  ['300+ changes: nothing goes out until /update baribir', () => {
+    const w = world({ CSV_FILE_ID: 'f', CHANNEL_ID: '@kanal' });
+    const code = (i) => 'Q' + String.fromCharCode(65 + (i % 26)) + String.fromCharCode(65 + Math.floor(i / 26));
+    const list = Array.from({ length: 301 }, (_, i) => code(i));
+    list.forEach((t) => w.stocks.data.push([t, 'Compliant', t, '', '', '']));
+    w.ctx.MimeType = {};
+    w.ctx.DriveApp = { getFileById: () => ({
+      getMimeType: () => 'text/plain', getName: () => '18.12.2026.txt',
+      getBlob: () => ({ getDataAsString: () => 'Ticker,Status,Company\n' + list.map((t) => `${t},Non Compliant,x`).join('\n') }),
+    }) };
+    let out = replies(w.post(w.pm({ id: 1 }, '/update')));
+    assert.match(out[out.length - 1].body.text, /301 ta ticker statusi[\s\S]*\/update baribir/);
+    assert.ok(!('BC_JOB' in w.props));
+    assert.ok(!out.some((m) => m.body.chat_id === '@kanal'));
+    out = replies(w.post(w.pm({ id: 1 }, '/update baribir')));
+    assert.ok('BC_JOB' in w.props);
+    assert.match(out.find((m) => m.body.chat_id === '@kanal').body.text, /chiqdi \(301\): .* … yana 291 ta/);
+    assert.ok(w.props.BC_JOB.length < 9000);
+  }],
   ['/start in both languages mentions inline mode', () => {
     const w = world();
     assert.match(replies(w.post(w.pm({ id: 7 }, '/start')))[0].body.text, /@Islamiclybot TTD/);

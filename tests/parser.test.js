@@ -7,12 +7,12 @@ const vm = require('node:vm');
 const code = fs.readFileSync(path.join(__dirname, '..', 'src', 'Parser.gs'), 'utf8');
 const api = vm.runInNewContext(
   code + '\n;({ parseTickers, normalizeTicker, normalizeStatus, parseStocksCsv, parseIslamiclyDump, looksLikeIslamiclyDump, diffIndexes, applyTradable, tradableExtras, extractFileDate, csvLatestDate, nameScore, nameQueryLength, ' +
-  'bumpCounts, topCounts, isoWeek, watchChanges, STATUS })',
+  'bumpCounts, topCounts, isoWeek, watchChanges, changesOfDate, STATUS })',
 );
 const {
   parseTickers, normalizeTicker, normalizeStatus, parseStocksCsv, parseIslamiclyDump, looksLikeIslamiclyDump,
   diffIndexes, applyTradable, tradableExtras, extractFileDate, csvLatestDate, nameScore, nameQueryLength,
-  bumpCounts, topCounts, isoWeek, watchChanges, STATUS,
+  bumpCounts, topCounts, isoWeek, watchChanges, changesOfDate, STATUS,
 } = api;
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
@@ -252,6 +252,18 @@ const cases = [
     const after = { TTD: 'HALAL', AAPL: 'HALAL', NEW: 'HALAL' };
     assert.deepEqual(plain(watchChanges(before, after, ['TTD', 'AAPL', 'XYZ', 'NEW', 'NONE'])),
       { TTD: ['N', 'H'], XYZ: ['H', 'X'], NEW: ['X', 'H'] });
+  }],
+  ['changesOfDate: net JOIZ <-> NOJOIZ of one date only', () => {
+    const H = 'HALAL';
+    const N = 'NOT_HALAL';
+    const rows = [
+      ['06.10.2026', 'OLD', H, N], // another week
+      ['13.10.2026', 'UP', N, H], ['13.10.2026', 'DOWN', H, N],
+      ['13.10.2026', 'GONE', H, 'NOT_FOUND'], ['13.10.2026', 'NEW', 'NOT_FOUND', H], ['13.10.2026', 'TWO', H, 'CONFLICT'],
+      ['13.10.2026', 'FIX', H, N], ['13.10.2026', 'FIX', N, H], // corrected the same day
+    ];
+    assert.deepEqual(plain(changesOfDate(rows, '13.10.2026')), { up: ['UP'], down: ['DOWN'] });
+    assert.deepEqual(plain(changesOfDate([], 'x')), { up: [], down: [] });
   }],
   ['diffIndexes', () => {
     const d = plain(diffIndexes(

@@ -151,6 +151,7 @@ const ADMIN_ACTIONS_ = Object.freeze({
   reload: { write: true, run: () => ({ text: plainText_(reloadReport_(reloadDatabase_())) }) },
   update: { write: true, run: (a, adminId) => ({ text: plainText_(updateDatabase_(adminId)) }) },
   notify: { write: true, run: (a) => setCfg_('NOTIFY_NEW', a.on ? 'on' : 'off') || {} },
+  channel: { write: true, run: (a) => apiChannel_(a.channel) },
   refresh: { write: true, run: (a) => apiRefreshProfiles_(a.offset) },
 });
 
@@ -324,7 +325,29 @@ function apiBroadcast_(a, adminId) {
 }
 
 function apiSystem_() {
-  return { health: plainText_(healthText_()), notify: cfg_('NOTIFY_NEW') !== 'off', admins: adminIds_().length };
+  return { health: plainText_(healthText_()), notify: cfg_('NOTIFY_NEW') !== 'off', channel: cfg_('CHANNEL_ID', ''), admins: adminIds_().length };
+}
+
+/** "@kanal", "t.me/kanal" or "-100…" -> saved when the bot may post there; empty turns it off. */
+function apiChannel_(value) {
+  const raw = String(value || '').trim();
+  if (!raw) {
+    setCfg_('CHANNEL_ID', '');
+    return { channel: '', title: '' };
+  }
+  const name = raw.replace(/^(?:https?:\/\/)?t\.me\//i, '').replace(/^@/, '').replace(/\/$/, '');
+  if (!/^(-100\d{5,15}|[A-Za-z]\w{3,31})$/.test(name)) throw new Error('Kanal nomini @kanal ko‘rinishida yozing.');
+  const id = name.charAt(0) === '-' ? name : '@' + name;
+  const chat = tg_('getChat', { chat_id: id });
+  if (!chat.ok) throw new Error('Kanal topilmadi. Nomini tekshiring va botni kanalga admin qiling.');
+  if (chat.result.type !== 'channel') throw new Error('Bu kanal emas. Guruhlarga xabar o‘zi boradi, bu yerga faqat kanal yoziladi.');
+  const me = tg_('getChatMember', { chat_id: id, user_id: Number(botToken_().split(':')[0]) });
+  if (!me.ok || me.result.status !== 'administrator' || !me.result.can_post_messages) {
+    throw new Error('Bot bu kanalda post yoza olmaydi. Kanal sozlamalarida botni admin qiling va “Post Messages” ruxsatini bering.');
+  }
+  if (cfg_('CHANNEL_ID') !== id) setCfg_('CHANNEL_LAST', ''); // a new channel has not had this week's post
+  setCfg_('CHANNEL_ID', id);
+  return { channel: id, title: chat.result.title || '' };
 }
 
 /**

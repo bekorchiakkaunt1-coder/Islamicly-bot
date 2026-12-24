@@ -9,7 +9,7 @@
  * a warning (Tradable = N). Without that file nothing is flagged (Tradable empty).
  *
  * Hot path never touches the sheet: tickers are grouped by first letter and each group
- * is stored in CacheService as lines "TICKER<TAB>code<TAB>Company", so a lookup reads
+ * is stored in CacheService as lines "TICKER<TAB>code<TAB>Company<TAB>tradable<TAB>Sector", so a lookup reads
  * only the letters it needs. A missing cache is rebuilt from the sheet.
  */
 
@@ -51,6 +51,7 @@ function resolveEntry_(variants) {
   if (statuses.length > 1) return { status: STATUS.CONFLICT, company: '', variants: variants };
   const one = { status: variants[0].status, company: variants[0].company, variants: variants };
   if (variants[0].tradable !== undefined) one.tradable = variants[0].tradable;
+  if (variants[0].sector) one.sector = variants[0].sector;
   return one;
 }
 
@@ -61,7 +62,8 @@ function letterKey_(meta, letter) {
 function packLetter_(map) {
   const lines = [];
   Object.keys(map).forEach((t) => {
-    map[t].forEach((v) => lines.push(t + '\t' + STATUS_CODE_[v.status] + '\t' + v.company + '\t' + tradableCode_(v.tradable)));
+    map[t].forEach((v) => lines.push(t + '\t' + STATUS_CODE_[v.status] + '\t' + v.company + '\t' + tradableCode_(v.tradable) +
+      (v.sector ? '\t' + v.sector : '')));
   });
   return lines.join('\n');
 }
@@ -75,6 +77,7 @@ function unpackLetter_(chunk) {
       const v = { status: CODE_STATUS_[p[1]], company: p[2] || '' };
       if (p[3] === '1') v.tradable = true;
       else if (p[3] === '0') v.tradable = false;
+      if (p[4]) v.sector = p[4]; // absent in a cache written by an older version
       (map[p[0]] = map[p[0]] || []).push(v);
     });
   }
@@ -164,6 +167,8 @@ function readIndexFromSheet_() {
       const variants = (map[ticker] = map[ticker] || []);
       if (!variants.some((v) => v.status === status)) {
         const v = { status, company: String(row[2] || '').replace(/[\t\n\r]+/g, ' ').trim() };
+        const sector = String(row[3] || '').replace(/\s+/g, ' ').trim();
+        if (sector) v.sector = sector;
         const flag = String(row[5] || '').trim().toUpperCase();
         if (status === STATUS.HALAL && (flag === 'Y' || flag === 'N')) v.tradable = flag === 'Y';
         variants.push(v);
@@ -427,6 +432,36 @@ function searchByName_(query, limit) {
     .slice(0, limit || 8);
   return lookupTickers_(top);
 }
+
+/**
+ * JOIZ stocks of the same sector as `ticker`, for someone who got a NOJOIZ answer:
+ * most asked in this bot first, then WELL_KNOWN_. Only names people know are offered,
+ * never a random small company, and none that is missing from the tradable list.
+ */
+function alternativesFor_(ticker, limit) {
+  const sector = lookupTickers_([ticker])[0].sector;
+  if (!sector) return [];
+  const asked = JSON.parse(PropertiesService.getScriptProperties().getProperty('TOP_ALL') || '{}');
+  const order = topCounts(asked, LIMITS.TOP_CAP).map((p) => p[0]).concat(WELL_KNOWN_)
+    .filter((t, i, a) => t !== ticker && a.indexOf(t) === i);
+  return lookupTickers_(order)
+    .filter((r) => r.status === STATUS.HALAL && r.sector === sector && !notTradable_(r))
+    .slice(0, limit);
+}
+
+/**
+ * Large companies, used only to order alternativesFor_: whether one is JOIZ, tradable and in
+ * which sector always comes from the database.
+ */
+const WELL_KNOWN_ = Object.freeze((
+  'NVDA AAPL MSFT GOOGL AMZN META AVGO TSLA LLY V MA ORCL COST HD PG JNJ ABBV CRM AMD ADBE CSCO ACN LIN MRK TMO ABT PEP KO ' +
+  'NFLX QCOM TXN INTU AMAT NOW ISRG CAT GE UBER SHOP PANW MU LRCX KLAC SNPS CDNS ANET ADI CRWD FTNT MRVL ASML TSM ARM ' +
+  'NKE SBUX MCD LOW TJX ORLY AZO ROST ULTA LULU CMG YUM BKNG ABNB MAR DECK EBAY ETSY MELI ' +
+  'AMGN GILD VRTX REGN SYK BSX MDT DHR EW ZTS IDXX DXCM PFE BMY NVO AZN NVS ' +
+  'XOM CVX COP EOG SLB OXY FCX NEM SCCO NUE APD SHW ECL DOW ' +
+  'HON MMM UNP UPS FDX CSX NSC DE ETN EMR ITW ROK PH CMI PCAR ODFL WM RSG VRSK ADP PAYX CTAS FAST ' +
+  'NEE DUK SO AWK CEG VST TTD SNOW DDOG NET ZS PLTR WDAY TEAM HUBS MDB SPGI MCO MSCI BLK CB PGR ' +
+  'CL KMB EL MNST HSY GIS MDLZ KHC STZ F GM RIVN TM HMC ON NXPI MCHP HPQ DELL IBM INTC').split(' '));
 
 /** Mini App suggestions: ticker prefix matches, then company-name matches. */
 function suggestTickers(query) {

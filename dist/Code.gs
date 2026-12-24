@@ -333,6 +333,23 @@ function diffIndexes(oldMap, newMap) {
   return d;
 }
 
+/**
+ * History rows [[date, ticker, old, new], ...] (import order) -> the tickers that went
+ * NOJOIZ -> JOIZ (`up`) and JOIZ -> NOJOIZ (`down`) on `date`. Several imports of the same
+ * date count as one step, so a correction undone later the same day disappears. Other
+ * changes (left the list, two companies) say nothing about JOIZ and are left out.
+ */
+function changesOfDate(rows, date) {
+  const net = {};
+  rows.forEach((r) => {
+    if (r[0] !== date) return;
+    if (net[r[1]]) net[r[1]][1] = r[3];
+    else net[r[1]] = [r[2], r[3]];
+  });
+  const pick = (from, to) => Object.keys(net).filter((t) => net[t][0] === from && net[t][1] === to).sort();
+  return { up: pick(STATUS.NOT_HALAL, STATUS.HALAL), down: pick(STATUS.HALAL, STATUS.NOT_HALAL) };
+}
+
 /* ------------------------- Company name search (pure) ------------------------- */
 
 /** Words that say nothing about which company it is ("Apple Inc" == "Apple"). */
@@ -519,6 +536,7 @@ function daysBetween(a, b) {
  *   SHEET_ID        database spreadsheet id                           (setup() creates one)
  *   BOT_USERNAME    bot username without @                             (setup() fills it)
  *   MENU_BUTTON_TEXT  text of the Mini App button in the chat (default: Open)
+ *   CHANNEL_ID      channel for the weekly changes, @name or -100… id; empty = off (admin page)
  *   NOTIFY_NEW      "off" = no message to the admin about each new user   (admin page switch)
  *
  * Compliant = JOIZ, Non Compliant = NOJOIZ. A ticker missing from the file is
@@ -657,6 +675,14 @@ const TEXTS = Object.freeze({
     TEMP_ERROR: '⚠️ Vaqtinchalik xatolik. Birozdan keyin qayta urinib ko‘ring.',
     MINI_APP_BUTTON: '🔎 Ilovani ochish',
     DB_UPDATED: (meta) => '✅ Ro‘yxat yangilandi\n' + `📅 Sana: ${databaseDate_(meta)}`,
+    DIGEST_UP: (n) => `🟢 Joiz bo‘ldi (${n})`,
+    DIGEST_DOWN: (n) => `🔴 Joizlikdan chiqdi (${n})`,
+    DIGEST_MORE: (n) => ` … yana ${n} ta`,
+    DIGEST_FOOTER: 'Status o‘zgarganda xabar olish: /watch TTD',
+    ALT_BTN: '🔄 Shu sektordagi joizlar',
+    ALT_HEADER: (t, sector) => `🔄 ${t} bilan bir sektordagi joiz aksiyalar (${sector}):`,
+    ALT_FOOTER: 'ℹ️ Faqat sektori bir xil. Bu sotib olish tavsiyasi emas.',
+    ALT_NONE: (t) => `${t} sektoridan taniqli joiz aksiya topilmadi.`,
     SEARCH_USAGE: 'Kompaniya nomini yozing: /search apple',
     SEARCH_NONE: '❌ Bu nom bo‘yicha kompaniya topilmadi.',
 
@@ -764,6 +790,14 @@ const TEXTS = Object.freeze({
     TEMP_ERROR: '⚠️ Временная ошибка. Попробуйте чуть позже.',
     MINI_APP_BUTTON: '🔎 Открыть приложение',
     DB_UPDATED: (meta) => '✅ Список обновлён\n' + `📅 Дата: ${databaseDate_(meta)}`,
+    DIGEST_UP: (n) => `🟢 Стали халяль (${n})`,
+    DIGEST_DOWN: (n) => `🔴 Перестали быть халяль (${n})`,
+    DIGEST_MORE: (n) => ` … ещё ${n}`,
+    DIGEST_FOOTER: 'Получать сообщение при смене статуса: /watch TTD',
+    ALT_BTN: '🔄 Халяль из этого сектора',
+    ALT_HEADER: (t, sector) => `🔄 Халяль акции из того же сектора, что ${t} (${sector}):`,
+    ALT_FOOTER: 'ℹ️ Совпадает только сектор. Это не рекомендация к покупке.',
+    ALT_NONE: (t) => `Известных халяль акций из сектора ${t} не нашлось.`,
     SEARCH_USAGE: 'Напишите название компании: /search apple',
     SEARCH_NONE: '❌ Компания с таким названием не найдена.',
 
@@ -915,7 +949,7 @@ function sendMessage_(chatId, html, opts) {
  * a warning (Tradable = N). Without that file nothing is flagged (Tradable empty).
  *
  * Hot path never touches the sheet: tickers are grouped by first letter and each group
- * is stored in CacheService as lines "TICKER<TAB>code<TAB>Company", so a lookup reads
+ * is stored in CacheService as lines "TICKER<TAB>code<TAB>Company<TAB>tradable<TAB>Sector", so a lookup reads
  * only the letters it needs. A missing cache is rebuilt from the sheet.
  */
 
@@ -957,6 +991,7 @@ function resolveEntry_(variants) {
   if (statuses.length > 1) return { status: STATUS.CONFLICT, company: '', variants: variants };
   const one = { status: variants[0].status, company: variants[0].company, variants: variants };
   if (variants[0].tradable !== undefined) one.tradable = variants[0].tradable;
+  if (variants[0].sector) one.sector = variants[0].sector;
   return one;
 }
 
@@ -967,7 +1002,8 @@ function letterKey_(meta, letter) {
 function packLetter_(map) {
   const lines = [];
   Object.keys(map).forEach((t) => {
-    map[t].forEach((v) => lines.push(t + '\t' + STATUS_CODE_[v.status] + '\t' + v.company + '\t' + tradableCode_(v.tradable)));
+    map[t].forEach((v) => lines.push(t + '\t' + STATUS_CODE_[v.status] + '\t' + v.company + '\t' + tradableCode_(v.tradable) +
+      (v.sector ? '\t' + v.sector : '')));
   });
   return lines.join('\n');
 }
@@ -981,6 +1017,7 @@ function unpackLetter_(chunk) {
       const v = { status: CODE_STATUS_[p[1]], company: p[2] || '' };
       if (p[3] === '1') v.tradable = true;
       else if (p[3] === '0') v.tradable = false;
+      if (p[4]) v.sector = p[4]; // absent in a cache written by an older version
       (map[p[0]] = map[p[0]] || []).push(v);
     });
   }
@@ -1070,6 +1107,8 @@ function readIndexFromSheet_() {
       const variants = (map[ticker] = map[ticker] || []);
       if (!variants.some((v) => v.status === status)) {
         const v = { status, company: String(row[2] || '').replace(/[\t\n\r]+/g, ' ').trim() };
+        const sector = String(row[3] || '').replace(/\s+/g, ' ').trim();
+        if (sector) v.sector = sector;
         const flag = String(row[5] || '').trim().toUpperCase();
         if (status === STATUS.HALAL && (flag === 'Y' || flag === 'N')) v.tradable = flag === 'Y';
         variants.push(v);
@@ -1333,6 +1372,36 @@ function searchByName_(query, limit) {
     .slice(0, limit || 8);
   return lookupTickers_(top);
 }
+
+/**
+ * JOIZ stocks of the same sector as `ticker`, for someone who got a NOJOIZ answer:
+ * most asked in this bot first, then WELL_KNOWN_. Only names people know are offered,
+ * never a random small company, and none that is missing from the tradable list.
+ */
+function alternativesFor_(ticker, limit) {
+  const sector = lookupTickers_([ticker])[0].sector;
+  if (!sector) return [];
+  const asked = JSON.parse(PropertiesService.getScriptProperties().getProperty('TOP_ALL') || '{}');
+  const order = topCounts(asked, LIMITS.TOP_CAP).map((p) => p[0]).concat(WELL_KNOWN_)
+    .filter((t, i, a) => t !== ticker && a.indexOf(t) === i);
+  return lookupTickers_(order)
+    .filter((r) => r.status === STATUS.HALAL && r.sector === sector && !notTradable_(r))
+    .slice(0, limit);
+}
+
+/**
+ * Large companies, used only to order alternativesFor_: whether one is JOIZ, tradable and in
+ * which sector always comes from the database.
+ */
+const WELL_KNOWN_ = Object.freeze((
+  'NVDA AAPL MSFT GOOGL AMZN META AVGO TSLA LLY V MA ORCL COST HD PG JNJ ABBV CRM AMD ADBE CSCO ACN LIN MRK TMO ABT PEP KO ' +
+  'NFLX QCOM TXN INTU AMAT NOW ISRG CAT GE UBER SHOP PANW MU LRCX KLAC SNPS CDNS ANET ADI CRWD FTNT MRVL ASML TSM ARM ' +
+  'NKE SBUX MCD LOW TJX ORLY AZO ROST ULTA LULU CMG YUM BKNG ABNB MAR DECK EBAY ETSY MELI ' +
+  'AMGN GILD VRTX REGN SYK BSX MDT DHR EW ZTS IDXX DXCM PFE BMY NVO AZN NVS ' +
+  'XOM CVX COP EOG SLB OXY FCX NEM SCCO NUE APD SHW ECL DOW ' +
+  'HON MMM UNP UPS FDX CSX NSC DE ETN EMR ITW ROK PH CMI PCAR ODFL WM RSG VRSK ADP PAYX CTAS FAST ' +
+  'NEE DUK SO AWK CEG VST TTD SNOW DDOG NET ZS PLTR WDAY TEAM HUBS MDB SPGI MCO MSCI BLK CB PGR ' +
+  'CL KMB EL MNST HSY GIS MDLZ KHC STZ F GM RIVN TM HMC ON NXPI MCHP HPQ DELL IBM INTC').split(' '));
 
 /** Mini App suggestions: ticker prefix matches, then company-name matches. */
 function suggestTickers(query) {
@@ -1598,6 +1667,15 @@ function linkSource_(payload) {
 function handleMembership_(u) {
   const chat = u.chat;
   const status = (u.new_chat_member || {}).status;
+  if (chat.type === 'channel') {
+    // Channels are not an audience; tell the admin how to connect this one.
+    if (status === 'administrator' && u.from && isAdmin_(u.from.id)) {
+      sendMessage_(u.from.id, `📣 Bot “${escapeHtml_(chat.title || '')}” kanaliga admin qilindi.\n` +
+        'Haftalik o‘zgarishlar shu kanalga chiqishi uchun: /admin → Tizim → Kanal maydoniga yozing: ' +
+        `<code>${escapeHtml_(chat.username ? '@' + chat.username : chat.id)}</code>`);
+    }
+    return;
+  }
   if (status === 'kicked' || status === 'left') {
     setStatus_(chat.id, 'blocked');
     // Coming back must refresh the row at once, not after the 6 h "seen" period.
@@ -1686,7 +1764,8 @@ function readUsers_() {
   const sh = getSheet_(SHEETS.USERS);
   if (sh.getLastRow() < 2) return [];
   const cols = Math.min(USER_HEADER.length, sh.getMaxColumns());
-  return sh.getRange(2, 1, sh.getLastRow() - 1, cols).getValues().filter((r) => String(r[0])).map(userFromRow_);
+  return sh.getRange(2, 1, sh.getLastRow() - 1, cols).getValues()
+    .filter((r) => String(r[0]) && r[1] !== 'channel').map(userFromRow_);
 }
 
 const DAY_MS_ = 86400000;
@@ -1904,10 +1983,10 @@ function answerParsed_(msg, parsed, opts) {
   recordRequest_(parsed.tickers, msg.from, msg.chat);
 }
 
-/** Private chats: 🔔 + 📤 under one ticker, 📤 under several. */
+/** Private chats: 🔔 + 📤 (+ 🔄 when NOJOIZ) under one ticker, 📤 under several. */
 function answerKeyboard_(chat, results, lang) {
   if (chat.type !== 'private') return null;
-  if (results.length === 1) return watchKeyboard_(chat, results[0].ticker, lang);
+  if (results.length === 1) return watchKeyboard_(chat, results[0], lang);
   return [[shareButton_(results.map((r) => r.ticker).join(' '), lang)]];
 }
 
@@ -2150,7 +2229,8 @@ function miniAppKeyboard_(isPrivate, lang) {
  * sent by the queue runner in Admin.gs).
  *
  * Button data: w:TTD add · u:TTD remove (both toggle the button) ·
- *              r:TTD remove from the /mylist message · l:uz / l:ru language.
+ *              r:TTD remove from the /mylist message · l:uz / l:ru language ·
+ *              a:JPM JOIZ stocks of the same sector (under a NOJOIZ answer).
  */
 
 function handleWatchCommand_(msg, command, args) {
@@ -2209,10 +2289,15 @@ function handleWatchCommand_(msg, command, args) {
   sendMessage_(chat.id, T.WATCH_REMOVED(gone.join(', '), next.length), { replyTo });
 }
 
-/** 🔔 / 🔕 button for one ticker, depending on whether it is watched. */
-function watchKeyboard_(chat, ticker, lang) {
-  const watched = chatRecord_(chat.id).watch.indexOf(ticker) !== -1;
-  return toggleKeyboard_(ticker, watched, lang);
+/** Buttons under one resolved ticker `r`: 🔔 / 🔕 depending on whether it is watched. */
+function watchKeyboard_(chat, r, lang) {
+  return tickerKeyboard_(r, chatRecord_(chat.id).watch.indexOf(r.ticker) !== -1, lang);
+}
+
+function tickerKeyboard_(r, watched, lang) {
+  const rows = toggleKeyboard_(r.ticker, watched, lang);
+  if (r.status === STATUS.NOT_HALAL && r.sector) rows.push([{ text: tx_(lang).ALT_BTN, callback_data: 'a:' + r.ticker }]);
+  return rows;
 }
 
 function toggleKeyboard_(ticker, watched, lang) {
@@ -2244,7 +2329,7 @@ function watchListView_(list, lang) {
 /* ---------------------------------- Buttons ---------------------------------- */
 
 function handleCallback_(cb) {
-  const m = String(cb.data || '').match(/^([wurl]):([A-Za-z.]{1,8})$/);
+  const m = String(cb.data || '').match(/^([wurla]):([A-Za-z.]{1,8})$/);
   const msg = cb.message;
   if (!m || !msg) {
     tg_('answerCallbackQuery', { callback_query_id: cb.id });
@@ -2273,6 +2358,11 @@ function handleCallback_(cb) {
   }
   const lang = langFor_(chat, cb.from);
   const T = tx_(lang);
+  if (action === 'a') {
+    tg_('answerCallbackQuery', { callback_query_id: cb.id });
+    sendMessage_(chat.id, alternativesText_(ticker, lang), { replyTo: msg.message_id });
+    return;
+  }
   const current = chatRecord_(chat.id).watch.slice();
   const has = current.indexOf(ticker) !== -1;
 
@@ -2286,7 +2376,7 @@ function handleCallback_(cb) {
       setWatch_(chat, cb.from, current.concat([ticker]));
       tg_('answerCallbackQuery', { callback_query_id: cb.id, text: T.CB_ADDED(ticker) });
     }
-    editKeyboard_(chat.id, msg.message_id, toggleKeyboard_(ticker, true, lang));
+    editKeyboard_(chat.id, msg.message_id, tickerKeyboard_(lookupTickers_([ticker])[0], true, lang));
     return;
   }
 
@@ -2294,7 +2384,7 @@ function handleCallback_(cb) {
   if (has) setWatch_(chat, cb.from, next);
   tg_('answerCallbackQuery', { callback_query_id: cb.id, text: T.CB_REMOVED(ticker) });
   if (action === 'u') {
-    editKeyboard_(chat.id, msg.message_id, toggleKeyboard_(ticker, false, lang));
+    editKeyboard_(chat.id, msg.message_id, tickerKeyboard_(lookupTickers_([ticker])[0], false, lang));
   } else {
     const view = watchListView_(next, lang);
     tg_('editMessageText', {
@@ -2306,6 +2396,15 @@ function handleCallback_(cb) {
       reply_markup: { inline_keyboard: view.keyboard || [] },
     });
   }
+}
+
+function alternativesText_(ticker, lang) {
+  const T = tx_(lang);
+  const list = alternativesFor_(ticker, 8);
+  if (!list.length) return T.ALT_NONE(escapeHtml_(ticker));
+  return T.ALT_HEADER(escapeHtml_(ticker), escapeHtml_(list[0].sector)) + '\n\n' +
+    list.map((r) => `${STATUS_ICON[r.status]} ${escapeHtml_(r.ticker)}` + (r.company ? ` · ${escapeHtml_(r.company)}` : '')).join('\n') +
+    '\n\n' + T.ALT_FOOTER;
 }
 
 function editKeyboard_(chatId, messageId, keyboard) {
@@ -2514,6 +2613,20 @@ function historyIndex_() {
     console.warn('history cache: ' + err); // > 100 KB: read from the sheet each time
   }
   return (HIST_MEMO_ = idx);
+}
+
+/** { up, down } of a database date (changesOfDate), the tickers asked most often first. */
+function databaseChanges_(date) {
+  const sh = openDb_().getSheetByName(SHEETS.HISTORY);
+  if (!sh || sh.getLastRow() < 2) return { up: [], down: [] };
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, 4).getValues()
+    .map((r) => [historyDate_(r[0]), String(r[1]), String(r[2]), String(r[3])]);
+  const asked = JSON.parse(PropertiesService.getScriptProperties().getProperty('TOP_ALL') || '{}');
+  const out = changesOfDate(rows, date);
+  const byInterest = (a, b) => (asked[b] || 0) - (asked[a] || 0) || (a < b ? -1 : 1);
+  out.up.sort(byInterest);
+  out.down.sort(byInterest);
+  return out;
 }
 
 /** Date the ticker got its current status ("12.11.2026"), or null when unknown. */
@@ -2871,7 +2984,8 @@ function userSummary_(first, last) {
  *   /health             bot, database files and database status
  *   /stats              database size, request counters, users
  *   /update             /reload + send the "Ro‘yxat yangilandi" notice to everyone
- *                       (not when the two files carry different dates)
+ *                       with the JOIZ <-> NOJOIZ changes, and to the channel (not when the two
+ *                       files carry different dates, or 300+ changes unless /update baribir)
  *   /top [kun|kecha|hafta|oy|hammasi]  period report: users, requests, top tickers and users
  *   /report             the daily report (Stats.gs) right now
  *   /broadcast <text>   send a message (HTML allowed) to all users and groups
@@ -2901,7 +3015,7 @@ function handleAdminCommand_(command, args, msg) {
     case 'update': {
       let text;
       try {
-        text = command === 'update' ? updateDatabase_(chatId, replyTo) : reloadReport_(reloadDatabase_());
+        text = command === 'update' ? updateDatabase_(chatId, replyTo, /^baribir$/i.test(args)) : reloadReport_(reloadDatabase_());
       } catch (err) {
         console.error(err && err.stack ? err.stack : err);
         text = '❌ Baza yangilanmadi: ' + escapeHtml_(err.message || err);
@@ -2983,16 +3097,60 @@ function reloadReport_(result) {
   return tx_('uz').DB_UPDATED(result.meta) + formatSources_(result) + formatDiff_(result);
 }
 
-/** /update and the admin page: reload, then the notice to everyone. Returns the admin's report. */
-function updateDatabase_(adminChatId, replyTo) {
+/** More JOIZ <-> NOJOIZ changes than this in one week look like a wrong file, not news. */
+const DIGEST_MAX_CHANGES_ = 300;
+
+/**
+ * /update and the admin page: reload, then the notice with the week's changes to everyone and
+ * to the channel. The changes come from the History sheet, not from this import: after /reload
+ * a second import finds no difference. `force` skips the "too many changes" stop.
+ * Returns the admin's report.
+ */
+function updateDatabase_(adminChatId, replyTo, force) {
   const result = reloadDatabase_();
   const report = reloadReport_(result);
   if (result.dates && result.dates.mismatch) {
     return report + '\n\n⏸ Hammaga xabar yuborilmadi: fayllar sanasi mos emas. Eskirgan faylni yangilang ' +
       '(ID o‘zgarmaydi, nomidagi sana ham yangilansin) va /update ni qayta yuboring.';
   }
-  const sent = startBroadcast_(dbUpdatedTexts_(result.meta), adminChatId, replyTo);
-  return report + (sent.ok ? '' : '\n\n⏸ Hammaga xabar yuborilmadi: ' + escapeHtml_(sent.error));
+  const changes = databaseChanges_(databaseDate_(result.meta));
+  const total = changes.up.length + changes.down.length;
+  if (total > DIGEST_MAX_CHANGES_ && !force) {
+    return report + `\n\n⏸ Hammaga xabar yuborilmadi: ${total} ta ticker statusi o‘zgargan, bu odatdagidan ancha ko‘p. ` +
+      'Faylni tekshiring. Hammasi to‘g‘ri bo‘lsa, botga yozing: /update baribir';
+  }
+  const sent = startBroadcast_(dbUpdatedTexts_(result.meta, changes), adminChatId, replyTo);
+  return report + (sent.ok ? '' : '\n\n⏸ Hammaga xabar yuborilmadi: ' + escapeHtml_(sent.error)) +
+    postToChannel_(result.meta, changes);
+}
+
+/** "🟢 Joiz bo‘ldi (12): …" lines, or '' when nothing went from JOIZ to NOJOIZ or back. */
+function digestLines_(changes, lang) {
+  const T = tx_(lang);
+  const line = (title, list) => (list.length
+    ? `${title(list.length)}: ${escapeHtml_(list.slice(0, 10).join(', '))}${list.length > 10 ? T.DIGEST_MORE(list.length - 10) : ''}`
+    : '');
+  return [line(T.DIGEST_UP, changes.up), line(T.DIGEST_DOWN, changes.down)].filter(Boolean).join('\n');
+}
+
+/**
+ * The same news in the channel (CHANNEL_ID, set on the admin page), once per database date.
+ * A failure is reported to the admin and never stops the broadcast. Returns a report line.
+ */
+function postToChannel_(meta, changes) {
+  const channel = cfg_('CHANNEL_ID');
+  if (!channel) return '';
+  const date = databaseDate_(meta);
+  if (cfg_('CHANNEL_LAST') === date) return `\n📣 Kanal: ${date} posti avval chiqqan, takrorlanmadi.`;
+  const lines = digestLines_(changes, 'uz');
+  if (!lines) return '\n📣 Kanal: joiz/nojoiz o‘zgarishi yo‘q, post chiqarilmadi.';
+  const me = cfg_('BOT_USERNAME');
+  const res = sendMessage_(channel, tx_('uz').DB_UPDATED(meta) + '\n\n' + lines, {
+    keyboard: me ? [[{ text: '🔎 Botda tekshirish', url: `https://t.me/${me}?start=src-kanal` }]] : null,
+  });
+  if (!res.ok) return '\n❗ Kanalga post chiqmadi: ' + escapeHtml_(res.description || '');
+  setCfg_('CHANNEL_LAST', date);
+  return '\n📣 Kanalga post chiqdi.';
 }
 
 function cancelQueue_() {
@@ -3166,10 +3324,13 @@ function countChats_() {
   return out;
 }
 
-/** "Ro‘yxat yangilandi" in every language: the queue sends each chat its own. */
-function dbUpdatedTexts_(meta) {
+/** "Ro‘yxat yangilandi" + the changes in every language: the queue sends each chat its own. */
+function dbUpdatedTexts_(meta, changes) {
   const out = {};
-  LANGS.forEach((l) => (out[l] = tx_(l).DB_UPDATED(meta)));
+  LANGS.forEach((l) => {
+    const lines = changes ? digestLines_(changes, l) : '';
+    out[l] = tx_(l).DB_UPDATED(meta) + (lines ? `\n\n${lines}\n\n${tx_(l).DIGEST_FOOTER}` : '');
+  });
   return out;
 }
 
@@ -3289,7 +3450,7 @@ function runJob_(key, rows, sh, started) {
     const targets = [];
     for (let i = job.offset; i < end; i++) {
       const r = rows[i];
-      if (r[6] === 'blocked') continue;
+      if (r[6] === 'blocked' || r[1] === 'channel') continue; // the channel gets its own post
       if (job.seg && !inSegment_(userFromRow_(r), job.seg, started)) continue;
       const lang = normalizeLang_(r[7]) || 'uz';
       let text;
@@ -3514,6 +3675,7 @@ const ADMIN_ACTIONS_ = Object.freeze({
   reload: { write: true, run: () => ({ text: plainText_(reloadReport_(reloadDatabase_())) }) },
   update: { write: true, run: (a, adminId) => ({ text: plainText_(updateDatabase_(adminId)) }) },
   notify: { write: true, run: (a) => setCfg_('NOTIFY_NEW', a.on ? 'on' : 'off') || {} },
+  channel: { write: true, run: (a) => apiChannel_(a.channel) },
   refresh: { write: true, run: (a) => apiRefreshProfiles_(a.offset) },
 });
 
@@ -3687,7 +3849,29 @@ function apiBroadcast_(a, adminId) {
 }
 
 function apiSystem_() {
-  return { health: plainText_(healthText_()), notify: cfg_('NOTIFY_NEW') !== 'off', admins: adminIds_().length };
+  return { health: plainText_(healthText_()), notify: cfg_('NOTIFY_NEW') !== 'off', channel: cfg_('CHANNEL_ID', ''), admins: adminIds_().length };
+}
+
+/** "@kanal", "t.me/kanal" or "-100…" -> saved when the bot may post there; empty turns it off. */
+function apiChannel_(value) {
+  const raw = String(value || '').trim();
+  if (!raw) {
+    setCfg_('CHANNEL_ID', '');
+    return { channel: '', title: '' };
+  }
+  const name = raw.replace(/^(?:https?:\/\/)?t\.me\//i, '').replace(/^@/, '').replace(/\/$/, '');
+  if (!/^(-100\d{5,15}|[A-Za-z]\w{3,31})$/.test(name)) throw new Error('Kanal nomini @kanal ko‘rinishida yozing.');
+  const id = name.charAt(0) === '-' ? name : '@' + name;
+  const chat = tg_('getChat', { chat_id: id });
+  if (!chat.ok) throw new Error('Kanal topilmadi. Nomini tekshiring va botni kanalga admin qiling.');
+  if (chat.result.type !== 'channel') throw new Error('Bu kanal emas. Guruhlarga xabar o‘zi boradi, bu yerga faqat kanal yoziladi.');
+  const me = tg_('getChatMember', { chat_id: id, user_id: Number(botToken_().split(':')[0]) });
+  if (!me.ok || me.result.status !== 'administrator' || !me.result.can_post_messages) {
+    throw new Error('Bot bu kanalda post yoza olmaydi. Kanal sozlamalarida botni admin qiling va “Post Messages” ruxsatini bering.');
+  }
+  if (cfg_('CHANNEL_ID') !== id) setCfg_('CHANNEL_LAST', ''); // a new channel has not had this week's post
+  setCfg_('CHANNEL_ID', id);
+  return { channel: id, title: chat.result.title || '' };
 }
 
 /**

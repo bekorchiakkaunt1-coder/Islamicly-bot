@@ -5,7 +5,8 @@
  * sent by the queue runner in Admin.gs).
  *
  * Button data: w:TTD add · u:TTD remove (both toggle the button) ·
- *              r:TTD remove from the /mylist message · l:uz / l:ru language.
+ *              r:TTD remove from the /mylist message · l:uz / l:ru language ·
+ *              a:JPM JOIZ stocks of the same sector (under a NOJOIZ answer).
  */
 
 function handleWatchCommand_(msg, command, args) {
@@ -64,10 +65,15 @@ function handleWatchCommand_(msg, command, args) {
   sendMessage_(chat.id, T.WATCH_REMOVED(gone.join(', '), next.length), { replyTo });
 }
 
-/** 🔔 / 🔕 button for one ticker, depending on whether it is watched. */
-function watchKeyboard_(chat, ticker, lang) {
-  const watched = chatRecord_(chat.id).watch.indexOf(ticker) !== -1;
-  return toggleKeyboard_(ticker, watched, lang);
+/** Buttons under one resolved ticker `r`: 🔔 / 🔕 depending on whether it is watched. */
+function watchKeyboard_(chat, r, lang) {
+  return tickerKeyboard_(r, chatRecord_(chat.id).watch.indexOf(r.ticker) !== -1, lang);
+}
+
+function tickerKeyboard_(r, watched, lang) {
+  const rows = toggleKeyboard_(r.ticker, watched, lang);
+  if (r.status === STATUS.NOT_HALAL && r.sector) rows.push([{ text: tx_(lang).ALT_BTN, callback_data: 'a:' + r.ticker }]);
+  return rows;
 }
 
 function toggleKeyboard_(ticker, watched, lang) {
@@ -99,7 +105,7 @@ function watchListView_(list, lang) {
 /* ---------------------------------- Buttons ---------------------------------- */
 
 function handleCallback_(cb) {
-  const m = String(cb.data || '').match(/^([wurl]):([A-Za-z.]{1,8})$/);
+  const m = String(cb.data || '').match(/^([wurla]):([A-Za-z.]{1,8})$/);
   const msg = cb.message;
   if (!m || !msg) {
     tg_('answerCallbackQuery', { callback_query_id: cb.id });
@@ -128,6 +134,11 @@ function handleCallback_(cb) {
   }
   const lang = langFor_(chat, cb.from);
   const T = tx_(lang);
+  if (action === 'a') {
+    tg_('answerCallbackQuery', { callback_query_id: cb.id });
+    sendMessage_(chat.id, alternativesText_(ticker, lang), { replyTo: msg.message_id });
+    return;
+  }
   const current = chatRecord_(chat.id).watch.slice();
   const has = current.indexOf(ticker) !== -1;
 
@@ -141,7 +152,7 @@ function handleCallback_(cb) {
       setWatch_(chat, cb.from, current.concat([ticker]));
       tg_('answerCallbackQuery', { callback_query_id: cb.id, text: T.CB_ADDED(ticker) });
     }
-    editKeyboard_(chat.id, msg.message_id, toggleKeyboard_(ticker, true, lang));
+    editKeyboard_(chat.id, msg.message_id, tickerKeyboard_(lookupTickers_([ticker])[0], true, lang));
     return;
   }
 
@@ -149,7 +160,7 @@ function handleCallback_(cb) {
   if (has) setWatch_(chat, cb.from, next);
   tg_('answerCallbackQuery', { callback_query_id: cb.id, text: T.CB_REMOVED(ticker) });
   if (action === 'u') {
-    editKeyboard_(chat.id, msg.message_id, toggleKeyboard_(ticker, false, lang));
+    editKeyboard_(chat.id, msg.message_id, tickerKeyboard_(lookupTickers_([ticker])[0], false, lang));
   } else {
     const view = watchListView_(next, lang);
     tg_('editMessageText', {
@@ -161,6 +172,15 @@ function handleCallback_(cb) {
       reply_markup: { inline_keyboard: view.keyboard || [] },
     });
   }
+}
+
+function alternativesText_(ticker, lang) {
+  const T = tx_(lang);
+  const list = alternativesFor_(ticker, 8);
+  if (!list.length) return T.ALT_NONE(escapeHtml_(ticker));
+  return T.ALT_HEADER(escapeHtml_(ticker), escapeHtml_(list[0].sector)) + '\n\n' +
+    list.map((r) => `${STATUS_ICON[r.status]} ${escapeHtml_(r.ticker)}` + (r.company ? ` · ${escapeHtml_(r.company)}` : '')).join('\n') +
+    '\n\n' + T.ALT_FOOTER;
 }
 
 function editKeyboard_(chatId, messageId, keyboard) {

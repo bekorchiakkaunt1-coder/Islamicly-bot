@@ -446,6 +446,8 @@
         const dbOut = h('pre', { class: 'muted' });
         const nameOut = h('p', { class: 'muted' });
         const notifyOut = h('p', { class: 'muted' });
+        const channelOut = h('p', { class: 'muted' });
+        const channel = h('input', { id: 'channel', value: d.channel, placeholder: '@kanal', maxlength: 60, autocapitalize: 'none' });
         const confirm = h('div');
         let on = d.notify;
         const label = () => (on ? 'Xabarni o‘chirish' : 'Xabarni yoqish');
@@ -461,11 +463,19 @@
           h('div', { class: 'actions' },
             actionButton('Bazani yangilash', 'main', dbOut, async () => (await api('reload')).text),
             h('button', { class: 'btn', type: 'button', text: 'Yangilash va hammaga xabar', onclick: () => confirm.replaceChildren(h('div', { class: 'confirm' },
-              h('p', { text: 'Baza yangilanadi va hamma user va guruhlarga “Ro‘yxat yangilandi” xabari ketadi.' }),
+              h('p', { text: 'Baza yangilanadi va hamma user va guruhlarga (kanal ulangan bo‘lsa, kanalga ham) shu haftadagi o‘zgarishlar yuboriladi.' }),
               h('div', { class: 'actions' },
                 actionButton('Yangilash va yuborish', 'main', dbOut, async () => { const r = await api('update'); confirm.replaceChildren(); return r.text; }),
                 h('button', { class: 'btn', type: 'button', text: 'Bekor qilish', onclick: () => confirm.replaceChildren() })))) })),
           confirm, dbOut,
+          h('h2', { text: 'Kanal' }),
+          h('p', { class: 'muted', text: 'Bazani yangilab hammaga xabar yuborganingizda, joiz va nojoizga o‘tgan aksiyalar shu kanalga ham chiqadi. Avval botni kanalga admin qiling. O‘chirish uchun maydonni bo‘sh qoldirib saqlang.' }),
+          h('label', { for: 'channel', text: 'Kanal nomi' }), channel,
+          h('div', { class: 'actions' }, actionButton('Tekshirish va saqlash', '', channelOut, async () => {
+            const r = await api('channel', { channel: channel.value });
+            channel.value = r.channel;
+            return r.channel ? `Ulandi: ${r.title || r.channel}. Birinchi post keyingi yangilanishda chiqadi.` : 'Kanal o‘chirildi.';
+          })), channelOut,
           h('h2', { text: 'Yangi user haqida xabar' }), h('p', { class: 'muted', text: 'Yangi odam kirganda bot sizga ismi, @username va qayerdan kelganini yozadi. Kuniga 30 tagacha.' }),
           h('div', { class: 'actions' }, notify), notifyOut,
           h('h2', { text: 'Profillar' }), h('p', { class: 'muted', text: 'Eski userlarning ismi va @username’ini Telegramdan qayta oladi. Bir marta bosish kifoya, keyin har so‘rovda o‘zi yangilanadi.' }),

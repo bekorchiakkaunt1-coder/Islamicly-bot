@@ -369,6 +369,41 @@ const cases = [
     assert.equal(a.call('notify', { on: true }).ok, true);
     assert.equal(w.props.NOTIFY_NEW, 'on');
   }],
+  ['channel: saved only when the bot may post there; it is never an audience', () => {
+    const w = world();
+    const a = open(w);
+    let member = { status: 'administrator', can_post_messages: true };
+    let type = 'channel';
+    w.opts.telegram = {
+      getChat: () => ({ ok: true, result: { type, title: 'Halol aksiyalar' } }),
+      getChatMember: () => ({ ok: true, result: member }),
+    };
+    assert.deepEqual(a.call('channel', { channel: 'https://t.me/halol_kanal' }).data, { channel: '@halol_kanal', title: 'Halol aksiyalar' });
+    assert.equal(a.call('system').data.channel, '@halol_kanal');
+    assert.equal(a.call('channel', { channel: '-1001234567890' }).data.channel, '-1001234567890');
+    assert.match(a.call('channel', { channel: 'bir ikki' }).error, /@kanal/);
+    member = { status: 'administrator', can_post_messages: false };
+    assert.match(a.call('channel', { channel: '@boshqa' }).error, /post yoza olmaydi/);
+    type = 'supergroup';
+    assert.match(a.call('channel', { channel: '@boshqa' }).error, /kanal emas/);
+    assert.equal(w.props.CHANNEL_ID, '-1001234567890', 'a failed check changes nothing');
+    assert.equal(a.call('channel', { channel: '' }).ok, true);
+    assert.equal(a.call('system').data.channel, '');
+
+    const chat = { id: -1005, type: 'channel', title: 'Kanal', username: 'halol_kanal' };
+    const added = (from) => replies(w.post({ my_chat_member: { chat, from, new_chat_member: { status: 'administrator' } } }));
+    assert.match(added(admin)[0].body.text, /<code>@halol_kanal<\/code>/);
+    assert.equal(added(ali).length, 0);
+    assert.equal(row(w, -1005), undefined);
+    // A channel row left by an older version is skipped as well.
+    w.users.data.push(['-1005', 'channel', '', 'Kanal', '', '', 'active']);
+    assert.equal(a.call('segments').data.counts.groups, 0);
+    a.call('broadcast', { text: 'X', seg: 'all' });
+    w.reset();
+    w.sent.length = 0;
+    w.ctx.runBroadcast();
+    assert.ok(!replies(w.sent).some((m) => m.body.chat_id === '-1005'));
+  }],
   ['/privacy in both languages', () => {
     const w = world();
     assert.match(replies(w.post(w.pm(ali, '/privacy')))[0].body.text, /Maxfiylik/);

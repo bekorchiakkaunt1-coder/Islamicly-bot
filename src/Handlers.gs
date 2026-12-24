@@ -155,10 +155,10 @@ function answerParsed_(msg, parsed, opts) {
   recordRequest_(parsed.tickers, msg.from, msg.chat);
 }
 
-/** Private chats: 🔔 + 📤 under one ticker, 📤 under several. */
+/** Private chats: 🔔 + 📤 (+ 🔄 when NOJOIZ) under one ticker, 📤 under several. */
 function answerKeyboard_(chat, results, lang) {
   if (chat.type !== 'private') return null;
-  if (results.length === 1) return watchKeyboard_(chat, results[0].ticker, lang);
+  if (results.length === 1) return watchKeyboard_(chat, results[0], lang);
   return [[shareButton_(results.map((r) => r.ticker).join(' '), lang)]];
 }
 

@@ -15,6 +15,7 @@
  *   SHEET_ID        database spreadsheet id                           (setup() creates one)
  *   BOT_USERNAME    bot username without @                             (setup() fills it)
  *   MENU_BUTTON_TEXT  text of the Mini App button in the chat (default: Open)
+ *   CHANNEL_ID      channel for the weekly changes, @name or -100… id; empty = off (admin page)
  *   NOTIFY_NEW      "off" = no message to the admin about each new user   (admin page switch)
  *
  * Compliant = JOIZ, Non Compliant = NOJOIZ. A ticker missing from the file is

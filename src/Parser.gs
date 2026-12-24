@@ -329,6 +329,23 @@ function diffIndexes(oldMap, newMap) {
   return d;
 }
 
+/**
+ * History rows [[date, ticker, old, new], ...] (import order) -> the tickers that went
+ * NOJOIZ -> JOIZ (`up`) and JOIZ -> NOJOIZ (`down`) on `date`. Several imports of the same
+ * date count as one step, so a correction undone later the same day disappears. Other
+ * changes (left the list, two companies) say nothing about JOIZ and are left out.
+ */
+function changesOfDate(rows, date) {
+  const net = {};
+  rows.forEach((r) => {
+    if (r[0] !== date) return;
+    if (net[r[1]]) net[r[1]][1] = r[3];
+    else net[r[1]] = [r[2], r[3]];
+  });
+  const pick = (from, to) => Object.keys(net).filter((t) => net[t][0] === from && net[t][1] === to).sort();
+  return { up: pick(STATUS.NOT_HALAL, STATUS.HALAL), down: pick(STATUS.HALAL, STATUS.NOT_HALAL) };
+}
+
 /* ------------------------- Company name search (pure) ------------------------- */
 
 /** Words that say nothing about which company it is ("Apple Inc" == "Apple"). */

@@ -7,7 +7,8 @@
  *   /health             bot, database files and database status
  *   /stats              database size, request counters, users
  *   /update             /reload + send the "Ro‘yxat yangilandi" notice to everyone
- *                       (not when the two files carry different dates)
+ *                       with the JOIZ <-> NOJOIZ changes, and to the channel (not when the two
+ *                       files carry different dates, or 300+ changes unless /update baribir)
  *   /top [kun|kecha|hafta|oy|hammasi]  period report: users, requests, top tickers and users
  *   /report             the daily report (Stats.gs) right now
  *   /broadcast <text>   send a message (HTML allowed) to all users and groups
@@ -37,7 +38,7 @@ function handleAdminCommand_(command, args, msg) {
     case 'update': {
       let text;
       try {
-        text = command === 'update' ? updateDatabase_(chatId, replyTo) : reloadReport_(reloadDatabase_());
+        text = command === 'update' ? updateDatabase_(chatId, replyTo, /^baribir$/i.test(args)) : reloadReport_(reloadDatabase_());
       } catch (err) {
         console.error(err && err.stack ? err.stack : err);
         text = '❌ Baza yangilanmadi: ' + escapeHtml_(err.message || err);
@@ -119,16 +120,60 @@ function reloadReport_(result) {
   return tx_('uz').DB_UPDATED(result.meta) + formatSources_(result) + formatDiff_(result);
 }
 
-/** /update and the admin page: reload, then the notice to everyone. Returns the admin's report. */
-function updateDatabase_(adminChatId, replyTo) {
+/** More JOIZ <-> NOJOIZ changes than this in one week look like a wrong file, not news. */
+const DIGEST_MAX_CHANGES_ = 300;
+
+/**
+ * /update and the admin page: reload, then the notice with the week's changes to everyone and
+ * to the channel. The changes come from the History sheet, not from this import: after /reload
+ * a second import finds no difference. `force` skips the "too many changes" stop.
+ * Returns the admin's report.
+ */
+function updateDatabase_(adminChatId, replyTo, force) {
   const result = reloadDatabase_();
   const report = reloadReport_(result);
   if (result.dates && result.dates.mismatch) {
     return report + '\n\n⏸ Hammaga xabar yuborilmadi: fayllar sanasi mos emas. Eskirgan faylni yangilang ' +
       '(ID o‘zgarmaydi, nomidagi sana ham yangilansin) va /update ni qayta yuboring.';
   }
-  const sent = startBroadcast_(dbUpdatedTexts_(result.meta), adminChatId, replyTo);
-  return report + (sent.ok ? '' : '\n\n⏸ Hammaga xabar yuborilmadi: ' + escapeHtml_(sent.error));
+  const changes = databaseChanges_(databaseDate_(result.meta));
+  const total = changes.up.length + changes.down.length;
+  if (total > DIGEST_MAX_CHANGES_ && !force) {
+    return report + `\n\n⏸ Hammaga xabar yuborilmadi: ${total} ta ticker statusi o‘zgargan, bu odatdagidan ancha ko‘p. ` +
+      'Faylni tekshiring. Hammasi to‘g‘ri bo‘lsa, botga yozing: /update baribir';
+  }
+  const sent = startBroadcast_(dbUpdatedTexts_(result.meta, changes), adminChatId, replyTo);
+  return report + (sent.ok ? '' : '\n\n⏸ Hammaga xabar yuborilmadi: ' + escapeHtml_(sent.error)) +
+    postToChannel_(result.meta, changes);
+}
+
+/** "🟢 Joiz bo‘ldi (12): …" lines, or '' when nothing went from JOIZ to NOJOIZ or back. */
+function digestLines_(changes, lang) {
+  const T = tx_(lang);
+  const line = (title, list) => (list.length
+    ? `${title(list.length)}: ${escapeHtml_(list.slice(0, 10).join(', '))}${list.length > 10 ? T.DIGEST_MORE(list.length - 10) : ''}`
+    : '');
+  return [line(T.DIGEST_UP, changes.up), line(T.DIGEST_DOWN, changes.down)].filter(Boolean).join('\n');
+}
+
+/**
+ * The same news in the channel (CHANNEL_ID, set on the admin page), once per database date.
+ * A failure is reported to the admin and never stops the broadcast. Returns a report line.
+ */
+function postToChannel_(meta, changes) {
+  const channel = cfg_('CHANNEL_ID');
+  if (!channel) return '';
+  const date = databaseDate_(meta);
+  if (cfg_('CHANNEL_LAST') === date) return `\n📣 Kanal: ${date} posti avval chiqqan, takrorlanmadi.`;
+  const lines = digestLines_(changes, 'uz');
+  if (!lines) return '\n📣 Kanal: joiz/nojoiz o‘zgarishi yo‘q, post chiqarilmadi.';
+  const me = cfg_('BOT_USERNAME');
+  const res = sendMessage_(channel, tx_('uz').DB_UPDATED(meta) + '\n\n' + lines, {
+    keyboard: me ? [[{ text: '🔎 Botda tekshirish', url: `https://t.me/${me}?start=src-kanal` }]] : null,
+  });
+  if (!res.ok) return '\n❗ Kanalga post chiqmadi: ' + escapeHtml_(res.description || '');
+  setCfg_('CHANNEL_LAST', date);
+  return '\n📣 Kanalga post chiqdi.';
 }
 
 function cancelQueue_() {
@@ -302,10 +347,13 @@ function countChats_() {
   return out;
 }
 
-/** "Ro‘yxat yangilandi" in every language: the queue sends each chat its own. */
-function dbUpdatedTexts_(meta) {
+/** "Ro‘yxat yangilandi" + the changes in every language: the queue sends each chat its own. */
+function dbUpdatedTexts_(meta, changes) {
   const out = {};
-  LANGS.forEach((l) => (out[l] = tx_(l).DB_UPDATED(meta)));
+  LANGS.forEach((l) => {
+    const lines = changes ? digestLines_(changes, l) : '';
+    out[l] = tx_(l).DB_UPDATED(meta) + (lines ? `\n\n${lines}\n\n${tx_(l).DIGEST_FOOTER}` : '');
+  });
   return out;
 }
 
@@ -425,7 +473,7 @@ function runJob_(key, rows, sh, started) {
     const targets = [];
     for (let i = job.offset; i < end; i++) {
       const r = rows[i];
-      if (r[6] === 'blocked') continue;
+      if (r[6] === 'blocked' || r[1] === 'channel') continue; // the channel gets its own post
       if (job.seg && !inSegment_(userFromRow_(r), job.seg, started)) continue;
       const lang = normalizeLang_(r[7]) || 'uz';
       let text;

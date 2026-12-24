@@ -230,6 +230,15 @@ function linkSource_(payload) {
 function handleMembership_(u) {
   const chat = u.chat;
   const status = (u.new_chat_member || {}).status;
+  if (chat.type === 'channel') {
+    // Channels are not an audience; tell the admin how to connect this one.
+    if (status === 'administrator' && u.from && isAdmin_(u.from.id)) {
+      sendMessage_(u.from.id, `📣 Bot “${escapeHtml_(chat.title || '')}” kanaliga admin qilindi.\n` +
+        'Haftalik o‘zgarishlar shu kanalga chiqishi uchun: /admin → Tizim → Kanal maydoniga yozing: ' +
+        `<code>${escapeHtml_(chat.username ? '@' + chat.username : chat.id)}</code>`);
+    }
+    return;
+  }
   if (status === 'kicked' || status === 'left') {
     setStatus_(chat.id, 'blocked');
     // Coming back must refresh the row at once, not after the 6 h "seen" period.
@@ -318,7 +327,8 @@ function readUsers_() {
   const sh = getSheet_(SHEETS.USERS);
   if (sh.getLastRow() < 2) return [];
   const cols = Math.min(USER_HEADER.length, sh.getMaxColumns());
-  return sh.getRange(2, 1, sh.getLastRow() - 1, cols).getValues().filter((r) => String(r[0])).map(userFromRow_);
+  return sh.getRange(2, 1, sh.getLastRow() - 1, cols).getValues()
+    .filter((r) => String(r[0]) && r[1] !== 'channel').map(userFromRow_);
 }
 
 const DAY_MS_ = 86400000;

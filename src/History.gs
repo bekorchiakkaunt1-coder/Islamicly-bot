@@ -62,6 +62,20 @@ function historyIndex_() {
   return (HIST_MEMO_ = idx);
 }
 
+/** { up, down } of a database date (changesOfDate), the tickers asked most often first. */
+function databaseChanges_(date) {
+  const sh = openDb_().getSheetByName(SHEETS.HISTORY);
+  if (!sh || sh.getLastRow() < 2) return { up: [], down: [] };
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, 4).getValues()
+    .map((r) => [historyDate_(r[0]), String(r[1]), String(r[2]), String(r[3])]);
+  const asked = JSON.parse(PropertiesService.getScriptProperties().getProperty('TOP_ALL') || '{}');
+  const out = changesOfDate(rows, date);
+  const byInterest = (a, b) => (asked[b] || 0) - (asked[a] || 0) || (a < b ? -1 : 1);
+  out.up.sort(byInterest);
+  out.down.sort(byInterest);
+  return out;
+}
+
 /** Date the ticker got its current status ("12.11.2026"), or null when unknown. */
 function sinceDate_(r) {
   try {
