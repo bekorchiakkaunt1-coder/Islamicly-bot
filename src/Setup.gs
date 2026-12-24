@@ -7,9 +7,13 @@
  *   5. installTriggers() — cache refresh every 4 h, webhook watchdog every 15 min, admin report 09:00
  *   6. importFromDrive() — loads the database from CSV_FILE_ID (+ TRADABLE_FILE_ID); later: /update in the bot
  * All of them are safe to run again.
+ *
+ * Every function without a trailing "_" can be called by anyone who opens the Mini App
+ * (google.script.run), so each one here starts with requireOwner_ (AdminApi.gs).
  */
 
-function setup() {
+function setup(e) {
+  requireOwner_(e);
   if (!cfg_('SHEET_ID')) {
     const ss = SpreadsheetApp.create(DB_SHEET_NAME);
     setCfg_('SHEET_ID', ss.getId());
@@ -48,20 +52,23 @@ function ensureSheet_(ss, name, header) {
   return sh;
 }
 
-function setupWebhook() {
+function setupWebhook(e) {
+  requireOwner_(e);
   const res = setWebhook_(true);
   console.log(res.ok ? 'Webhook o‘rnatildi' : 'Xato: ' + res.description);
-  getWebhookInfo();
+  getWebhookInfo(e);
 }
 
 /** Logs webhook status without printing the secret key. */
-function getWebhookInfo() {
+function getWebhookInfo(e) {
+  requireOwner_(e);
   const info = tg_('getWebhookInfo');
   if (info.ok && info.result.url) info.result.url = info.result.url.replace(/key=[^&]+/, 'key=***');
   console.log(JSON.stringify(info, null, 2));
 }
 
-function deleteWebhook() {
+function deleteWebhook(e) {
+  requireOwner_(e);
   console.log(JSON.stringify(tg_('deleteWebhook')));
 }
 
@@ -69,7 +76,8 @@ function deleteWebhook() {
  * Command menu, description and Mini App button. Uzbek is the default; Russian is
  * shown to users whose Telegram app is in Russian (language_code 'ru').
  */
-function setBotUi() {
+function setBotUi(e) {
+  requireOwner_(e);
   tg_('setMyName', { name: BOT_NAME });
   LANGS.forEach((lang) => {
     const T = tx_(lang);
@@ -80,6 +88,11 @@ function setBotUi() {
     tg_('setMyDescription', Object.assign({ description: T.DESCRIPTION }, scope));
     tg_('setMyShortDescription', Object.assign({ short_description: T.SHORT_DESCRIPTION }, scope));
   });
+  // The admins' own chat menu: the usual commands after the admin ones.
+  adminIds_().forEach((id) => tg_('setMyCommands', {
+    commands: ADMIN_COMMANDS_.filter((c) => c[1]).concat(TEXTS.uz.COMMANDS).map((c) => ({ command: c[0], description: c[1] })),
+    scope: { type: 'chat', chat_id: Number(id) },
+  }));
   const url = webAppUrl_();
   if (url) {
     tg_('setChatMenuButton', {
@@ -90,7 +103,8 @@ function setBotUi() {
   console.log('Buyruqlar va Mini App tugmasi o‘rnatildi');
 }
 
-function installTriggers() {
+function installTriggers(e) {
+  requireOwner_(e);
   ScriptApp.getProjectTriggers()
     .filter((t) => ['rebuildCache', 'checkWebhook', 'dailyReport'].indexOf(t.getHandlerFunction()) !== -1)
     .forEach((t) => ScriptApp.deleteTrigger(t));
@@ -104,7 +118,8 @@ function installTriggers() {
 }
 
 /** Quick self-test from the editor: looks up a few tickers from the current cache. */
-function testLookup() {
+function testLookup(e) {
+  requireOwner_(e);
   console.log(JSON.stringify(getMeta()));
   console.log(JSON.stringify(checkText('TTD AAPL MSFT XYZ')));
 }

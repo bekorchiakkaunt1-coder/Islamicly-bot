@@ -14,7 +14,8 @@
 
 const ALERT_EVERY_MS_ = 6 * 3600 * 1000;
 
-function checkWebhook() {
+function checkWebhook(e) {
+  requireOwner_(e);
   const info = tg_('getWebhookInfo');
   if (!info.ok) {
     throw new Error(`Telegram getWebhookInfo xatosi (${info.error_code || '?'}): ${info.description || ''}. BOT_TOKEN’ni tekshiring.`);
@@ -84,10 +85,7 @@ function alertAdmin_(kind, html) {
   const last = Number(props.getProperty(key) || 0);
   if (Date.now() - last < ALERT_EVERY_MS_) return;
   props.setProperty(key, String(Date.now()));
-  String(cfg_('ADMIN_ID', ''))
-    .split(/[\s,]+/)
-    .filter(Boolean)
-    .forEach((id) => sendMessage_(id, html));
+  adminIds_().forEach((id) => sendMessage_(id, html));
 }
 
 /** "https://example.com/path?x=1" -> "example.com" (never prints tokens or keys). */

@@ -20,7 +20,7 @@ function handleUpdate_(update) {
   } else if (update.callback_query) {
     if (!overLimit_(update.callback_query.from.id, 'msg')) handleCallback_(update.callback_query);
   } else if (update.my_chat_member) {
-    rememberChat_(update.my_chat_member.chat, update.my_chat_member.from);
+    handleMembership_(update.my_chat_member);
   }
 }
 
@@ -52,6 +52,10 @@ function handleMessage_(msg) {
   const chat = msg.chat;
   const isPrivate = chat.type === 'private';
 
+  if (isPrivate && isReplyToAdminMessage_(msg)) {
+    if (passLimit_(msg)) forwardToAdmins_(msg);
+    return;
+  }
   if (msg.document && isPrivate && isAdmin_(msg.from.id)) {
     importCsvDocument_(msg);
     return;
@@ -148,7 +152,7 @@ function answerParsed_(msg, parsed, opts) {
   const lang = langFor_(msg.chat, msg.from);
   if (results.length === 1 && results[0].status !== STATUS.NOT_FOUND) results[0].since = sinceDate_(results[0]);
   sendMessage_(msg.chat.id, formatResults_(results, lang), { replyTo, keyboard: answerKeyboard_(msg.chat, results, lang) });
-  recordStats_(parsed.tickers, msg.from.id);
+  recordRequest_(parsed.tickers, msg.from, msg.chat);
 }
 
 /** Private chats: 🔔 + 📤 under one ticker, 📤 under several. */
@@ -175,7 +179,7 @@ function answerPortfolio_(msg, text) {
   if (gateGroup_(msg, parsed.tickers)) return;
   const lang = langFor_(msg.chat, msg.from);
   sendMessage_(msg.chat.id, formatPortfolio_(lookupTickers_(parsed.tickers), lang), { replyTo: msg.message_id });
-  recordStats_(parsed.tickers, msg.from.id);
+  recordRequest_(parsed.tickers, msg.from, msg.chat);
 }
 
 /**
@@ -234,7 +238,7 @@ function answerByName_(msg, text, reportNone) {
   if (gateGroup_(msg, hits.map((h) => h.ticker))) return true;
   sendMessage_(msg.chat.id, formatResults_(hits, lang, tx_(lang).NAME_HEADER),
     { replyTo: msg.message_id, keyboard: answerKeyboard_(msg.chat, hits, lang) });
-  recordStats_(hits.map((h) => h.ticker), msg.from.id);
+  recordRequest_(hits.map((h) => h.ticker), msg.from, msg.chat);
   return true;
 }
 
@@ -295,13 +299,14 @@ function handleCommand_(msg, text, isPrivate) {
   switch (command) {
     case 'start':
     case 'help': {
+      if (command === 'start' && isPrivate) SOURCE_MEMO_[String(chatId)] = sourceOf_(args);
       const lang = langFor_(msg.chat, msg.from);
       sendMessage_(chatId, tx_(lang).START(me), {
         replyTo: isPrivate ? null : replyTo,
         keyboard: miniAppKeyboard_(isPrivate, lang),
       });
       // t.me/bot?start=TTD (the group / inline "Start" button): answer the tickers now.
-      const asked = command === 'start' && isPrivate ? decodeStartPayload(args) : [];
+      const asked = command === 'start' && isPrivate && !linkSource_(args) ? decodeStartPayload(args) : [];
       if (asked.length) answerParsed_(msg, { tickers: asked }, { direct: true, text: asked.join(' ') });
       return;
     }
@@ -335,11 +340,18 @@ function handleCommand_(msg, text, isPrivate) {
     case 'language':
       handleLangCommand_(msg, args);
       return;
+    case 'privacy':
+    case 'maxfiylik':
+      sendMessage_(chatId, tx_(langFor_(msg.chat, msg.from)).PRIVACY, { replyTo: isPrivate ? null : replyTo });
+      return;
     case 'id':
       sendMessage_(chatId, `🆔 User ID: <code>${msg.from.id}</code>\n💬 Chat ID: <code>${chatId}</code>`, { replyTo });
       return;
     default:
-      if (isAdmin_(msg.from.id)) handleAdminCommand_(command, args, msg);
+      if (!isAdmin_(msg.from.id)) return;
+      if (isPrivate) handleAdminCommand_(command, args, msg);
+      // Admin answers contain names and numbers that a group must not see.
+      else if (isAdminCommand_(command)) sendMessage_(chatId, '🔒 Admin buyruqlari faqat bot bilan shaxsiy chatda ishlaydi.', { replyTo });
   }
 }
 

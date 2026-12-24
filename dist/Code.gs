@@ -519,6 +519,7 @@ function daysBetween(a, b) {
  *   SHEET_ID        database spreadsheet id                           (setup() creates one)
  *   BOT_USERNAME    bot username without @                             (setup() fills it)
  *   MENU_BUTTON_TEXT  text of the Mini App button in the chat (default: Open)
+ *   NOTIFY_NEW      "off" = no message to the admin about each new user   (admin page switch)
  *
  * Compliant = JOIZ, Non Compliant = NOJOIZ. A ticker missing from the file is
  * "RO‘YXATDA YO‘Q" — never NOJOIZ. User-facing texts (uz/ru) are in I18n.gs.
@@ -527,7 +528,7 @@ function daysBetween(a, b) {
 const BOT_NAME = 'Joiz Tekshiruv';
 const DB_SHEET_NAME = 'Joiz Tekshiruv — baza';
 
-const SHEETS = Object.freeze({ STOCKS: 'Stocks', USERS: 'Users', HISTORY: 'History' });
+const SHEETS = Object.freeze({ STOCKS: 'Stocks', USERS: 'Users', HISTORY: 'History', DAILY: 'Daily' });
 
 const LIMITS = Object.freeze({
   CACHE_TTL: 21600, // 6 h, CacheService maximum
@@ -565,10 +566,12 @@ function botToken_() {
   return token;
 }
 
+function adminIds_() {
+  return String(cfg_('ADMIN_ID', '')).split(/[\s,]+/).filter(Boolean);
+}
+
 function isAdmin_(userId) {
-  return String(cfg_('ADMIN_ID', ''))
-    .split(/[\s,]+/)
-    .indexOf(String(userId)) !== -1;
+  return adminIds_().indexOf(String(userId)) !== -1;
 }
 
 function webAppUrl_() {
@@ -699,6 +702,15 @@ const TEXTS = Object.freeze({
     GATE_BUTTON: '▶️ Botni ishga tushirish',
     INLINE_GATE: '▶️ Natija uchun botni ishga tushiring',
 
+    PRIVACY:
+      '🔐 Maxfiylik\n\n' +
+      'Bot siz haqingizda saqlaydi: Telegram ID, ism, @username, til, Premium belgisi, birinchi va oxirgi foydalanish vaqti, ' +
+      'qayerdan kelganingiz, so‘rovlar soni, oxirgi 10 ta tekshirilgan ticker, kuzatuv ro‘yxatingiz va adminning izohi.\n\n' +
+      'Saqlanmaydi: xabarlaringiz matni, to‘liq so‘rovlar tarixi, telefon raqamingiz.\n\n' +
+      'Bu ma’lumotni faqat bot admini ko‘radi. U botni yaxshilash va siz bilan bog‘lanish uchun kerak.',
+    ADMIN_MESSAGE: (html) => `✉️ Bot adminidan xabar\n\n${html}\n\nJavob berish uchun shu xabarga reply qiling.`,
+    ADMIN_REPLY_SENT: '✅ Javobingiz adminga yuborildi.',
+
     INLINE_BUTTON: 'Botni ochish',
     INLINE_ALL: (n) => `📋 Hammasi (${n} ta)`,
 
@@ -712,6 +724,7 @@ const TEXTS = Object.freeze({
       ['portfolio', 'Portfelni tekshirish (50 tagacha)'],
       ['history', 'Ticker status tarixi: /history TTD'],
       ['lang', 'Til / Язык'],
+      ['privacy', 'Qanday ma’lumot saqlanadi'],
       ['help', 'Qanday ishlatish'],
     ],
     DESCRIPTION:
@@ -796,6 +809,15 @@ const TEXTS = Object.freeze({
     GATE_BUTTON: '▶️ Запустить бота',
     INLINE_GATE: '▶️ Запустите бота, чтобы увидеть результат',
 
+    PRIVACY:
+      '🔐 Конфиденциальность\n\n' +
+      'Бот хранит о вас: Telegram ID, имя, @username, язык, отметку Premium, время первого и последнего использования, ' +
+      'откуда вы пришли, количество запросов, последние 10 проверенных тикеров, список отслеживания и заметку админа.\n\n' +
+      'Не хранится: текст сообщений, полная история запросов, номер телефона.\n\n' +
+      'Эти данные видит только админ бота. Они нужны, чтобы улучшать бота и связываться с вами.',
+    ADMIN_MESSAGE: (html) => `✉️ Сообщение от админа бота\n\n${html}\n\nЧтобы ответить, сделайте reply на это сообщение.`,
+    ADMIN_REPLY_SENT: '✅ Ваш ответ отправлен админу.',
+
     INLINE_BUTTON: 'Открыть бота',
     INLINE_ALL: (n) => `📋 Все (${n})`,
 
@@ -809,6 +831,7 @@ const TEXTS = Object.freeze({
       ['portfolio', 'Проверить портфель (до 50)'],
       ['history', 'История статуса: /history TTD'],
       ['lang', 'Til / Язык'],
+      ['privacy', 'Какие данные хранятся'],
       ['help', 'Как пользоваться'],
     ],
     DESCRIPTION:
@@ -916,7 +939,12 @@ function getSheet_(name) {
 }
 
 /** Trigger / editor entry point: always rebuilds the cache from the sheet. */
-function rebuildCache() {
+function rebuildCache(e) {
+  requireOwner_(e);
+  rebuildCache_();
+}
+
+function rebuildCache_() {
   return rebuildIndex_(true).meta;
 }
 
@@ -1121,7 +1149,7 @@ function replaceStocks_(rows) {
   if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 6).clearContent();
   if (values.length) sh.getRange(2, 1, values.length, 6).setValues(values);
   SpreadsheetApp.flush();
-  return rebuildCache();
+  return rebuildCache_();
 }
 
 /**
@@ -1213,8 +1241,14 @@ function loadTradable_() {
   return { set, tickers, count: tickers.length, name, date: extractFileDate(name) || csvLatestDate(table) };
 }
 
-/** Imports the Drive file whose id is in CSV_FILE_ID. Run from the editor or via /reload, /update. */
-function importFromDrive() {
+/** Editor entry point of importFromDrive_. */
+function importFromDrive(e) {
+  requireOwner_(e);
+  importFromDrive_();
+}
+
+/** Imports the Drive file whose id is in CSV_FILE_ID (/reload, /update, admin page). */
+function importFromDrive_() {
   const id = cfg_('CSV_FILE_ID');
   if (!id) throw new Error('CSV_FILE_ID Script Properties’da yo‘q');
   const file = DriveApp.getFileById(id.trim());
@@ -1259,8 +1293,10 @@ function finishImport_(result, txtDate, tradable) {
 /**
  * Free text from the Mini App ("ttd aapl", "#TTD, AAPL#", "apple") -> results, same rules
  * as a private chat: tickers first, a company-name search when none of them is listed.
+ * `initData` is Telegram's signed user data: with a valid signature the request counts for
+ * that user, without one it is still answered (and counted without a user).
  */
-function checkText(text) {
+function checkText(text, initData) {
   const src = String(text || '');
   const parsed = parseTickers(src, 'private');
   if (parsed && parsed.error === 'too_many') return { results: [], error: 'too_many' };
@@ -1268,12 +1304,12 @@ function checkText(text) {
   if (results.every((r) => r.status === STATUS.NOT_FOUND)) {
     const named = searchByName_(src, 8);
     if (named.length) {
-      recordStats_(named.map((r) => r.ticker));
+      recordRequest_(named.map((r) => r.ticker), verifyInitData_(initData));
       return { results: named, byName: true };
     }
   }
   if (!results.length) return { results: [], error: 'none' };
-  recordStats_(parsed.tickers);
+  recordRequest_(parsed.tickers, verifyInitData_(initData));
   return { results };
 }
 
@@ -1331,18 +1367,33 @@ function getMeta() {
 // ===== Users.gs =====
 
 /**
- * Users sheet: ChatId | Type | Username | Name | FirstSeen | LastSeen | Status | Lang | Watch
- *   Lang   'uz' | 'ru' (chat language; groups: set by group admins with /lang)
- *   Watch  "TTD,AAPL" — watched tickers (private chats only)
+ * Users sheet:
+ *   ChatId | Type | Username | Name | FirstSeen | LastSeen | Status | Lang | Watch |
+ *   Requests | Recent | Source | Premium | Note
+ *   Status    'active' | 'blocked' (user blocked the bot / bot removed from the group)
+ *   Lang      'uz' | 'ru' (chat language; groups: set by group admins with /lang)
+ *   Watch     "TTD,AAPL" — watched tickers (private chats only)
+ *   Requests  answered requests since this column was added
+ *   Recent    last 10 different tickers, newest first (message texts are never stored)
+ *   Source    where the chat came from (sourceOf_); groups: who added the bot
+ *   Premium   'Y' for Telegram Premium users
+ *   Note      the admin's own note ("Akmal, kursdosh") — admin page or /user
  *
- * A chat record { row, lang, watch } is cached for 6 h (key u_<chatId>) so a
- * message costs no sheet read; every write updates the cache.
+ * A chat record { row, lang, watch } is cached for 6 h (key u_<chatId>) so an answer
+ * costs no sheet read; every write updates the cache. Writes check that the cached row
+ * still belongs to the chat (the owner may sort the sheet by hand).
  */
 
-const USER_COL = Object.freeze({ STATUS: 7, LANG: 8, WATCH: 9 });
-const USER_HEADER = Object.freeze(['ChatId', 'Type', 'Username', 'Name', 'FirstSeen', 'LastSeen', 'Status', 'Lang', 'Watch']);
+const USER_COL = Object.freeze({
+  USERNAME: 3, FIRST: 5, LAST: 6, STATUS: 7, LANG: 8, WATCH: 9, REQUESTS: 10, RECENT: 11, SOURCE: 12, PREMIUM: 13, NOTE: 14,
+});
+const USER_HEADER = Object.freeze(['ChatId', 'Type', 'Username', 'Name', 'FirstSeen', 'LastSeen', 'Status', 'Lang', 'Watch',
+  'Requests', 'Recent', 'Source', 'Premium', 'Note']);
+const RECENT_MAX_ = 10;
+const NEW_NOTICE_MAX_ = 30; // "new user" messages to the admin per day
 
 let RECORD_MEMO_ = {};
+let SOURCE_MEMO_ = {}; // { chatId: source } of a /start link, used when the row is created
 
 function recordKey_(chatId) {
   return 'u_' + chatId;
@@ -1373,8 +1424,31 @@ function putRecord_(chatId, rec) {
   CacheService.getScriptCache().put(recordKey_(chatId), JSON.stringify(rec), LIMITS.CACHE_TTL);
 }
 
+function forgetRecord_(chatId) {
+  delete RECORD_MEMO_[String(chatId)];
+  CacheService.getScriptCache().remove(recordKey_(chatId));
+}
+
+/** The record, looked up again when its cached row now holds another chat (sheet was sorted). */
+function freshRecord_(chatId, sh) {
+  const rec = chatRecord_(chatId);
+  if (!rec.row || String(sh.getRange(rec.row, 1).getValue()) === String(chatId)) return rec;
+  forgetRecord_(chatId);
+  return chatRecord_(chatId);
+}
+
 function splitWatch_(s) {
   return String(s || '').split(/[\s,;]+/).map(normalizeTicker).filter(Boolean);
+}
+
+/**
+ * Text typed by other people (names, titles) for a sheet cell. A name such as
+ * "=IMPORTXML(...)" would run as a formula with the owner's rights; the leading
+ * apostrophe makes Sheets keep it as text (it is not part of the value read back).
+ */
+function safeCell_(v) {
+  const s = String(v === undefined || v === null ? '' : v).replace(/[\r\n\t]+/g, ' ').trim();
+  return /^[=+\-']/.test(s) ? "'" + s : s;
 }
 
 /** Language for answering in this chat. */
@@ -1395,54 +1469,79 @@ function userLang_(from) {
   return defaultLang_(from && from.language_code);
 }
 
+/** [username, name] of a chat as shown in the sheet. */
+function chatNames_(chat, from) {
+  const isPrivate = chat.type === 'private';
+  const p = isPrivate && from ? from : chat;
+  const username = p.username || chat.username || '';
+  const name = isPrivate
+    ? [p.first_name || chat.first_name, p.last_name || chat.last_name].filter(Boolean).join(' ')
+    : chat.title || '';
+  return [username ? '@' + username : '', name];
+}
+
 /** The chat's sheet row, created when missing. Returns the record. */
 function upsertChat_(chat, from) {
   const rec = chatRecord_(chat.id);
   if (rec.row) return rec;
 
+  const isPrivate = chat.type === 'private';
+  const names = chatNames_(chat, from);
+  const lang = isPrivate ? defaultLang_(from && from.language_code) : 'uz';
+  const source = SOURCE_MEMO_[String(chat.id)] || (isPrivate ? SOURCE_DIRECT_ : '');
+  const premium = isPrivate && from && from.is_premium ? 'Y' : '';
+  let created;
+
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
     // Someone may have added the row while we waited.
-    delete RECORD_MEMO_[String(chat.id)];
-    CacheService.getScriptCache().remove(recordKey_(chat.id));
+    forgetRecord_(chat.id);
     const again = chatRecord_(chat.id);
     if (again.row) return again;
 
     const sh = getSheet_(SHEETS.USERS);
     ensureUserColumns_(sh);
-    const isPrivate = chat.type === 'private';
-    const username = chat.username || (isPrivate && from ? from.username : '') || '';
-    const name = isPrivate ? [chat.first_name, chat.last_name].filter(Boolean).join(' ') : chat.title || '';
-    const lang = isPrivate ? defaultLang_(from && from.language_code) : 'uz';
     const now = new Date();
-    sh.appendRow([String(chat.id), chat.type, username ? '@' + username : '', name, now, now, 'active', lang, '']);
-    const created = { row: sh.getLastRow(), lang, watch: [] };
+    sh.appendRow([String(chat.id), chat.type, names[0], safeCell_(names[1]), now, now, 'active', lang, '',
+      0, '', safeCell_(source), premium, '']);
+    created = { row: sh.getLastRow(), lang, watch: [] };
     putRecord_(chat.id, created);
-    return created;
   } finally {
     lock.releaseLock();
   }
+  if (isPrivate) notifyNewUser_({ id: String(chat.id), username: names[0], name: names[1], lang, source, premium });
+  return created;
 }
 
-/** Header and text format of the Lang / Watch columns (sheets created before them). */
+/** Adds the columns a sheet created by an older version does not have yet. */
 function ensureUserColumns_(sh) {
-  if (String(sh.getRange(1, USER_COL.LANG).getValue()) === 'Lang') return;
-  sh.getRange(1, USER_COL.LANG, 1, 2).setValues([['Lang', 'Watch']]).setFontWeight('bold');
+  const mark = `${cfg_('SHEET_ID')}:${USER_HEADER.length}`;
+  if (cfg_('USERS_COLUMNS') === mark) return;
+  if (sh.getMaxColumns() < USER_HEADER.length) {
+    sh.insertColumnsAfter(sh.getMaxColumns(), USER_HEADER.length - sh.getMaxColumns());
+  }
+  const n = USER_HEADER.length - USER_COL.LANG + 1;
+  sh.getRange(1, USER_COL.LANG, 1, n).setValues([USER_HEADER.slice(USER_COL.LANG - 1)]).setFontWeight('bold');
   // "TRUE" or "NAN" as a ticker must stay text.
-  sh.getRange(1, USER_COL.LANG, sh.getMaxRows(), 2).setNumberFormat('@');
+  [[USER_COL.LANG, 2], [USER_COL.RECENT, 2]].forEach((c) =>
+    sh.getRange(1, c[0], sh.getMaxRows(), c[1]).setNumberFormat('@'));
+  setCfg_('USERS_COLUMNS', mark);
 }
 
 function setChatLang_(chat, from, lang) {
+  const sh = getSheet_(SHEETS.USERS);
+  freshRecord_(chat.id, sh);
   const rec = upsertChat_(chat, from);
-  getSheet_(SHEETS.USERS).getRange(rec.row, USER_COL.LANG).setValue(lang);
+  sh.getRange(rec.row, USER_COL.LANG).setValue(lang);
   putRecord_(chat.id, Object.assign({}, rec, { lang }));
 }
 
 function setWatch_(chat, from, list) {
-  const rec = upsertChat_(chat, from);
   const sh = getSheet_(SHEETS.USERS);
   ensureUserColumns_(sh);
+  freshRecord_(chat.id, sh);
+  const rec = upsertChat_(chat, from);
   sh.getRange(rec.row, USER_COL.WATCH).setValue(list.join(','));
   putRecord_(chat.id, Object.assign({}, rec, { watch: list.slice() }));
 }
@@ -1460,11 +1559,190 @@ function rememberChat_(chat, from) {
     cache.put(key, '1', LIMITS.CACHE_TTL);
 
     const known = chatRecord_(chat.id).row;
-    const rec = upsertChat_(chat, from);
-    if (known) getSheet_(SHEETS.USERS).getRange(rec.row, 6, 1, 2).setValues([[new Date(), 'active']]);
+    upsertChat_(chat, from);
+    if (known) {
+      const sh = getSheet_(SHEETS.USERS);
+      const rec = freshRecord_(chat.id, sh);
+      if (rec.row) sh.getRange(rec.row, USER_COL.LAST, 1, 2).setValues([[new Date(), 'active']]);
+    }
   } catch (err) {
     console.warn('rememberChat_ failed: ' + err);
   }
+}
+
+/* ------------------------------ Who uses the bot ------------------------------ */
+
+const SOURCE_DIRECT_ = 'to‘g‘ridan-to‘g‘ri';
+
+/**
+ * Source of a new user from the /start payload:
+ *   src-instagram -> "instagram" (links the owner puts in posts: t.me/bot?start=src-instagram)
+ *   inline        -> "inline"
+ *   tickers       -> the "Start" button shown in a group or in inline mode
+ */
+function sourceOf_(payload) {
+  const p = String(payload || '').trim();
+  if (!p) return SOURCE_DIRECT_;
+  const link = linkSource_(p);
+  if (link) return link;
+  return p === 'inline' ? 'inline' : 'guruh yoki inline';
+}
+
+/** "src-instagram" -> "instagram", anything else -> null. */
+function linkSource_(payload) {
+  const m = String(payload || '').match(/^src-([A-Za-z0-9_-]{1,40})$/);
+  return m ? m[1].toLowerCase() : null;
+}
+
+/** my_chat_member: the bot was blocked / removed, or unblocked / added to a group. */
+function handleMembership_(u) {
+  const chat = u.chat;
+  const status = (u.new_chat_member || {}).status;
+  if (status === 'kicked' || status === 'left') {
+    setStatus_(chat.id, 'blocked');
+    // Coming back must refresh the row at once, not after the 6 h "seen" period.
+    CacheService.getScriptCache().remove('seen_' + chat.id);
+    return;
+  }
+  if (chat.type !== 'private' && u.from) {
+    const who = chatNames_({ type: 'private' }, u.from);
+    SOURCE_MEMO_[String(chat.id)] = 'qo‘shgan: ' + [who[1], who[0]].filter(Boolean).join(' ');
+  }
+  upsertChat_(chat, u.from);
+  setStatus_(chat.id, 'active');
+}
+
+function setStatus_(chatId, status) {
+  try {
+    const sh = getSheet_(SHEETS.USERS);
+    const rec = freshRecord_(chatId, sh);
+    if (rec.row) sh.getRange(rec.row, USER_COL.STATUS).setValue(status);
+  } catch (err) {
+    console.warn('setStatus_ failed: ' + err);
+  }
+}
+
+/**
+ * After an answered request: refreshes the profile (names change), LastSeen, the request
+ * counter and the recent tickers of the user — and of the group it was asked in.
+ */
+function recordUse_(tickers, from, chat) {
+  if (!from) return;
+  try {
+    const sh = getSheet_(SHEETS.USERS);
+    ensureUserColumns_(sh);
+    if (chat && chat.type === 'private') upsertChat_(chat, from);
+    bumpUse_(sh, { id: from.id, type: 'private' }, from, tickers);
+    if (chat && chat.type !== 'private') {
+      upsertChat_(chat, from);
+      bumpUse_(sh, chat, null, tickers);
+    }
+  } catch (err) {
+    console.warn('recordUse_ failed: ' + err);
+  }
+}
+
+function bumpUse_(sh, chat, from, tickers) {
+  const rec = freshRecord_(chat.id, sh);
+  if (!rec.row) return; // e.g. the Mini App opened without starting the bot
+  const row = sh.getRange(rec.row, 1, 1, USER_HEADER.length).getValues()[0];
+  const names = chatNames_(chat, from);
+  const recent = tickers.concat(String(row[USER_COL.RECENT - 1] || '').split(','))
+    .filter((t, i, a) => t && a.indexOf(t) === i)
+    .slice(0, RECENT_MAX_);
+  if (row[2] !== names[0] || row[3] !== names[1]) {
+    sh.getRange(rec.row, USER_COL.USERNAME, 1, 2).setValues([[names[0], safeCell_(names[1])]]);
+  }
+  sh.getRange(rec.row, USER_COL.LAST, 1, 2).setValues([[new Date(), 'active']]);
+  sh.getRange(rec.row, USER_COL.REQUESTS, 1, 2).setValues([[(Number(row[USER_COL.REQUESTS - 1]) || 0) + 1, recent.join(',')]]);
+  const premium = from && from.is_premium ? 'Y' : '';
+  if (from && row[USER_COL.PREMIUM - 1] !== premium) sh.getRange(rec.row, USER_COL.PREMIUM).setValue(premium);
+}
+
+/** Sheet row -> { id, type, private, username, name, first, last (ms or 0), status, lang, watch, ... }. */
+function userFromRow_(r) {
+  const ms = (v) => (Object.prototype.toString.call(v) === '[object Date]' ? v.getTime() : 0);
+  return {
+    id: String(r[0]),
+    type: String(r[1]),
+    private: r[1] === 'private',
+    username: String(r[2] || ''),
+    name: String(r[3] || ''),
+    first: ms(r[4]),
+    last: ms(r[5]),
+    blocked: r[6] === 'blocked',
+    lang: normalizeLang_(r[7]) || 'uz',
+    watch: splitWatch_(r[8]),
+    requests: Number(r[9]) || 0,
+    recent: String(r[10] || '').split(',').filter(Boolean),
+    source: String(r[11] || ''),
+    premium: r[12] === 'Y',
+    note: String(r[13] || ''),
+  };
+}
+
+/** Every chat of the Users sheet. */
+function readUsers_() {
+  const sh = getSheet_(SHEETS.USERS);
+  if (sh.getLastRow() < 2) return [];
+  const cols = Math.min(USER_HEADER.length, sh.getMaxColumns());
+  return sh.getRange(2, 1, sh.getLastRow() - 1, cols).getValues().filter((r) => String(r[0])).map(userFromRow_);
+}
+
+const DAY_MS_ = 86400000;
+
+/** Audience filters shared by the user list and the segment broadcast. */
+const SEGMENTS_ = Object.freeze({
+  all: () => true,
+  users: (u) => u.private,
+  groups: (u) => !u.private,
+  uz: (u) => u.private && u.lang === 'uz',
+  ru: (u) => u.private && u.lang === 'ru',
+  new7: (u, now) => u.private && u.first >= now - 7 * DAY_MS_,
+  active7: (u, now) => u.private && u.last >= now - 7 * DAY_MS_,
+  sleep30: (u, now) => u.private && u.last > 0 && u.last < now - 30 * DAY_MS_,
+  watch: (u) => u.private && u.watch.length > 0,
+});
+
+function inSegment_(u, seg, now) {
+  const f = Object.prototype.hasOwnProperty.call(SEGMENTS_, seg) ? SEGMENTS_[seg] : null;
+  if (!f) throw new Error('Noma’lum guruh: ' + seg);
+  return f(u, now || Date.now());
+}
+
+/** Users whose name, @username, note or id match the text (private chats). */
+function findUsers_(query, users) {
+  const q = String(query || '').trim().toLowerCase().replace(/^@/, '');
+  const list = (users || readUsers_()).filter((u) => u.private);
+  if (!q) return list;
+  if (/^\d+$/.test(q)) {
+    const exact = list.filter((u) => u.id === q);
+    if (exact.length) return exact;
+  }
+  return list.filter((u) => [u.name, u.username, u.note, u.id].some((s) => s.toLowerCase().indexOf(q) !== -1));
+}
+
+/** "🆕 Yangi foydalanuvchi" to the admins (NOTIFY_NEW=off turns it off, at most 30 a day). */
+function notifyNewUser_(u) {
+  try {
+    if (cfg_('NOTIFY_NEW') === 'off' || isAdmin_(u.id)) return;
+    const props = PropertiesService.getScriptProperties();
+    const today = todayIso_();
+    const c = JSON.parse(props.getProperty('NEW_NOTICE') || '{}');
+    const n = c.d === today ? c.n + 1 : 1;
+    if (n > NEW_NOTICE_MAX_) return;
+    props.setProperty('NEW_NOTICE', JSON.stringify({ d: today, n }));
+    sendAdmins_('🆕 Yangi foydalanuvchi\n' + userLine_(u) +
+      `\n🌐 ${u.lang}${u.premium ? ' · ⭐ Premium' : ''} · 📍 ${escapeHtml_(u.source)}\nKarta: /user_${u.id}` +
+      (n === NEW_NOTICE_MAX_ ? '\n\nBugun boshqa xabar yubormayman, qolganlari /admin sahifasida.' : ''));
+  } catch (err) {
+    console.warn('notifyNewUser_ failed: ' + err);
+  }
+}
+
+/** Clickable name + @username. tg://user links open the profile inside Telegram messages. */
+function userLine_(u) {
+  return `👤 <a href="tg://user?id=${u.id}">${escapeHtml_(u.name || 'Ismsiz')}</a>` + (u.username ? ' · ' + escapeHtml_(u.username) : '');
 }
 
 // ===== Handlers.gs =====
@@ -1491,7 +1769,7 @@ function handleUpdate_(update) {
   } else if (update.callback_query) {
     if (!overLimit_(update.callback_query.from.id, 'msg')) handleCallback_(update.callback_query);
   } else if (update.my_chat_member) {
-    rememberChat_(update.my_chat_member.chat, update.my_chat_member.from);
+    handleMembership_(update.my_chat_member);
   }
 }
 
@@ -1523,6 +1801,10 @@ function handleMessage_(msg) {
   const chat = msg.chat;
   const isPrivate = chat.type === 'private';
 
+  if (isPrivate && isReplyToAdminMessage_(msg)) {
+    if (passLimit_(msg)) forwardToAdmins_(msg);
+    return;
+  }
   if (msg.document && isPrivate && isAdmin_(msg.from.id)) {
     importCsvDocument_(msg);
     return;
@@ -1619,7 +1901,7 @@ function answerParsed_(msg, parsed, opts) {
   const lang = langFor_(msg.chat, msg.from);
   if (results.length === 1 && results[0].status !== STATUS.NOT_FOUND) results[0].since = sinceDate_(results[0]);
   sendMessage_(msg.chat.id, formatResults_(results, lang), { replyTo, keyboard: answerKeyboard_(msg.chat, results, lang) });
-  recordStats_(parsed.tickers, msg.from.id);
+  recordRequest_(parsed.tickers, msg.from, msg.chat);
 }
 
 /** Private chats: 🔔 + 📤 under one ticker, 📤 under several. */
@@ -1646,7 +1928,7 @@ function answerPortfolio_(msg, text) {
   if (gateGroup_(msg, parsed.tickers)) return;
   const lang = langFor_(msg.chat, msg.from);
   sendMessage_(msg.chat.id, formatPortfolio_(lookupTickers_(parsed.tickers), lang), { replyTo: msg.message_id });
-  recordStats_(parsed.tickers, msg.from.id);
+  recordRequest_(parsed.tickers, msg.from, msg.chat);
 }
 
 /**
@@ -1705,7 +1987,7 @@ function answerByName_(msg, text, reportNone) {
   if (gateGroup_(msg, hits.map((h) => h.ticker))) return true;
   sendMessage_(msg.chat.id, formatResults_(hits, lang, tx_(lang).NAME_HEADER),
     { replyTo: msg.message_id, keyboard: answerKeyboard_(msg.chat, hits, lang) });
-  recordStats_(hits.map((h) => h.ticker), msg.from.id);
+  recordRequest_(hits.map((h) => h.ticker), msg.from, msg.chat);
   return true;
 }
 
@@ -1766,13 +2048,14 @@ function handleCommand_(msg, text, isPrivate) {
   switch (command) {
     case 'start':
     case 'help': {
+      if (command === 'start' && isPrivate) SOURCE_MEMO_[String(chatId)] = sourceOf_(args);
       const lang = langFor_(msg.chat, msg.from);
       sendMessage_(chatId, tx_(lang).START(me), {
         replyTo: isPrivate ? null : replyTo,
         keyboard: miniAppKeyboard_(isPrivate, lang),
       });
       // t.me/bot?start=TTD (the group / inline "Start" button): answer the tickers now.
-      const asked = command === 'start' && isPrivate ? decodeStartPayload(args) : [];
+      const asked = command === 'start' && isPrivate && !linkSource_(args) ? decodeStartPayload(args) : [];
       if (asked.length) answerParsed_(msg, { tickers: asked }, { direct: true, text: asked.join(' ') });
       return;
     }
@@ -1806,11 +2089,18 @@ function handleCommand_(msg, text, isPrivate) {
     case 'language':
       handleLangCommand_(msg, args);
       return;
+    case 'privacy':
+    case 'maxfiylik':
+      sendMessage_(chatId, tx_(langFor_(msg.chat, msg.from)).PRIVACY, { replyTo: isPrivate ? null : replyTo });
+      return;
     case 'id':
       sendMessage_(chatId, `🆔 User ID: <code>${msg.from.id}</code>\n💬 Chat ID: <code>${chatId}</code>`, { replyTo });
       return;
     default:
-      if (isAdmin_(msg.from.id)) handleAdminCommand_(command, args, msg);
+      if (!isAdmin_(msg.from.id)) return;
+      if (isPrivate) handleAdminCommand_(command, args, msg);
+      // Admin answers contain names and numbers that a group must not see.
+      else if (isAdminCommand_(command)) sendMessage_(chatId, '🔒 Admin buyruqlari faqat bot bilan shaxsiy chatda ishlaydi.', { replyTo });
   }
 }
 
@@ -2258,7 +2548,7 @@ function handleHistoryCommand_(msg, args) {
   const ticker = parsed.tickers[0];
   if (gateGroup_(msg, [ticker])) return;
   sendMessage_(msg.chat.id, formatHistory_(ticker, lang), { replyTo: msg.message_id });
-  recordStats_([ticker], msg.from.id);
+  recordRequest_([ticker], msg.from, msg.chat);
 }
 
 function formatHistory_(ticker, lang) {
@@ -2347,6 +2637,12 @@ function recordStats_(tickers, userId) {
   }
 }
 
+/** One answered request: global counters + the user's own row (Users.gs). */
+function recordRequest_(tickers, from, chat) {
+  recordStats_(tickers, from && from.id);
+  recordUse_(tickers, from, chat);
+}
+
 function readStats_() {
   return JSON.parse(PropertiesService.getScriptProperties().getProperty('STATS') || '{"requests":0,"tickers":0}');
 }
@@ -2381,16 +2677,20 @@ function overLimit_(userId, kind) {
 /* ---------------------------------- Reports ---------------------------------- */
 
 function sendAdmins_(html) {
-  String(cfg_('ADMIN_ID', ''))
-    .split(/[\s,]+/)
-    .filter(Boolean)
-    .forEach((id) => sendMessage_(id, html));
+  adminIds_().forEach((id) => sendMessage_(id, html));
 }
 
 /** Trigger 09:00 Seoul (installTriggers). */
-function dailyReport() {
+function dailyReport(e) {
+  requireOwner_(e);
+  dailyReport_();
+}
+
+/** Also /report. */
+function dailyReport_() {
   const today = todayIso_();
   const y = previousDay(today);
+  recordDaily_(y);
   const ids = periodIds(y);
   const msgs = [formatPeriodReport_('DAY', ids.day, `📊 Kunlik hisobot — ${isoToDmy_(y)}`)];
   if (Utilities.formatDate(new Date(), REPORT_TZ, 'u') === '1') {
@@ -2404,6 +2704,42 @@ function dailyReport() {
   const stale = staleNotice_(today);
   if (stale) msgs[0] = stale + '\n\n' + msgs[0];
   msgs.forEach(sendAdmins_);
+}
+
+const DAILY_HEADER_ = Object.freeze(['Date', 'Requests', 'Tickers', 'Active', 'New', 'Users', 'Groups', 'Blocked']);
+
+/** One row per finished day in the "Daily" sheet (chart on the admin page); written once per day. */
+function recordDaily_(day) {
+  try {
+    const ss = openDb_();
+    let sh = ss.getSheetByName(SHEETS.DAILY);
+    if (!sh) {
+      sh = ss.insertSheet(SHEETS.DAILY);
+      sh.getRange('A:A').setNumberFormat('@');
+      sh.getRange(1, 1, 1, DAILY_HEADER_.length).setValues([DAILY_HEADER_.slice()]).setFontWeight('bold');
+      sh.setFrozenRows(1);
+    }
+    if (readDaily_()[day]) return;
+    const d = periodData_('TOP_DAY', day);
+    const people = userSummary_(day, day);
+    sh.getRange(sh.getLastRow() + 1, 1, 1, DAILY_HEADER_.length).setValues([[
+      day, d.n, d.t, Object.keys(periodData_('UTOP_DAY', day).c).length, people.freshUsers, people.private, people.groups, people.blocked,
+    ]]);
+  } catch (err) {
+    console.error('recordDaily_: ' + (err && err.stack ? err.stack : err)); // the report must still go out
+  }
+}
+
+/** { "2026-12-24": { requests, active } } of the last 60 recorded days. */
+function readDaily_() {
+  const out = {};
+  const sh = openDb_().getSheetByName(SHEETS.DAILY);
+  if (!sh || sh.getLastRow() < 2) return out;
+  const first = Math.max(2, sh.getLastRow() - 59);
+  sh.getRange(first, 1, sh.getLastRow() - first + 1, 4).getValues().forEach((r) => {
+    out[String(r[0])] = { requests: Number(r[1]) || 0, active: Number(r[3]) || 0 };
+  });
+  return out;
 }
 
 /** "⚠️ Baza 9 kundan beri yangilanmagan…" or '' (database date from DATABASE_DATE). */
@@ -2497,7 +2833,7 @@ function formatAllTime_() {
  * [first, last] (Seoul days), watch list totals and display names of private chats.
  */
 function userSummary_(first, last) {
-  const out = { private: 0, groups: 0, fresh: 0, watchers: 0, watched: 0, names: {} };
+  const out = { private: 0, groups: 0, blocked: 0, fresh: 0, freshUsers: 0, watchers: 0, watched: 0, names: {} };
   const sh = getSheet_(SHEETS.USERS);
   if (sh.getLastRow() < 2) return out;
   const cols = Math.min(USER_COL.WATCH, sh.getMaxColumns());
@@ -2506,10 +2842,13 @@ function userSummary_(first, last) {
     if (r[6] !== 'blocked') {
       if (isPrivate) out.private++;
       else out.groups++;
-    }
+    } else out.blocked++;
     if (r[4] instanceof Date) {
       const seen = Utilities.formatDate(r[4], REPORT_TZ, 'yyyy-MM-dd');
-      if (seen >= first && seen <= last) out.fresh++;
+      if (seen >= first && seen <= last) {
+        out.fresh++;
+        if (isPrivate) out.freshUsers++;
+      }
     }
     const w = splitWatch_(r[8]);
     if (w.length) {
@@ -2525,6 +2864,8 @@ function userSummary_(first, last) {
 
 /**
  * Admin-only features (ADMIN_ID):
+ *   /admin              numbers of today + the button of the admin page (AdminApi.gs, AdminPage.html)
+ *   /user <text>        find a user by name, @username or id; /user_123 opens the card
  *   /reload             import the files from CSV_FILE_ID (+ TRADABLE_FILE_ID), rebuild the
  *                       cache, report what changed since the previous list
  *   /health             bot, database files and database status
@@ -2536,53 +2877,41 @@ function userSummary_(first, last) {
  *   /broadcast <text>   send a message (HTML allowed) to all users and groups
  *   /cancel             stop a running broadcast and watch alerts
  *   send a .txt/.csv    replace the database without Drive
+ * All of them work only in the private chat with the bot (names must not reach a group).
  * Admin replies are in Uzbek; what users receive follows their language (I18n.gs).
  */
 
 function handleAdminCommand_(command, args, msg) {
   const chatId = msg.chat.id;
   const replyTo = msg.message_id;
+  const card = command.match(/^user_(\d+)$/); // tappable link in notices and lists
+  if (card) {
+    sendMessage_(chatId, userSearchText_(card[1]), { replyTo });
+    return;
+  }
 
   switch (command) {
+    case 'admin':
+      sendMessage_(chatId, adminSummary_(), { replyTo, keyboard: adminKeyboard_(msg.from.id) });
+      return;
+    case 'user':
+      sendMessage_(chatId, userSearchText_(args), { replyTo });
+      return;
     case 'reload':
     case 'update': {
-      let result;
+      let text;
       try {
-        result = reloadDatabase_();
+        text = command === 'update' ? updateDatabase_(chatId, replyTo) : reloadReport_(reloadDatabase_());
       } catch (err) {
         console.error(err && err.stack ? err.stack : err);
-        sendMessage_(chatId, '❌ Baza yangilanmadi: ' + escapeHtml_(err.message || err), { replyTo });
-        return;
+        text = '❌ Baza yangilanmadi: ' + escapeHtml_(err.message || err);
       }
-      // The change report is for the admin only; /update broadcasts just the summary.
-      sendMessage_(chatId, tx_('uz').DB_UPDATED(result.meta) + formatSources_(result) + formatDiff_(result), { replyTo });
-      if (command === 'update') {
-        if (result.dates && result.dates.mismatch) {
-          sendMessage_(chatId,
-            '⏸ Hammaga xabar yuborilmadi: fayllar sanasi mos emas. Eskirgan faylni yangilang ' +
-            '(ID o‘zgarmaydi, nomidagi sana ham yangilansin) va /update ni qayta yuboring.',
-            { replyTo });
-        } else {
-          startBroadcast_(dbUpdatedTexts_(result.meta), chatId, replyTo);
-        }
-      }
+      sendMessage_(chatId, text, { replyTo });
       return;
     }
-    case 'health': {
-      const meta = indexMeta_();
-      sendMessage_(chatId,
-        '✅ Bot ishlayapti\n' +
-        csvFileStatus_() + '\n' +
-        tradableFileStatus_() + '\n' +
-        webhookStatus_() + '\n' +
-        `📊 Joiz tickerlar: ${meta.halal} · Nojoiz: ${meta.notHalal}\n` +
-        (meta.tradable || meta.notTradable
-          ? `📈 Savdo ro‘yxatida: ${meta.tradable} · Joiz, lekin ro‘yxatda yo‘q (⚠️): ${meta.notTradable}\n`
-          : '') +
-        `📅 Baza: ${databaseDate_(meta)}`,
-        { replyTo });
+    case 'health':
+      sendMessage_(chatId, healthText_(), { replyTo });
       return;
-    }
     case 'stats': {
       const meta = indexMeta_();
       const stats = readStats_();
@@ -2605,31 +2934,148 @@ function handleAdminCommand_(command, args, msg) {
       sendMessage_(chatId, formatTop_(args), { replyTo });
       return;
     case 'report':
-      dailyReport(); // the 09:00 report, now
+      dailyReport_(); // the 09:00 report, now
       return;
     case 'broadcast':
       if (!args) sendMessage_(chatId, 'Foydalanish: <code>/broadcast matn</code>', { replyTo });
       else startBroadcast_(args, chatId, replyTo);
       return;
-    case 'cancel': {
-      const props = PropertiesService.getScriptProperties();
-      props.deleteProperty('BC_JOB');
-      props.deleteProperty('WATCH_JOB');
+    case 'cancel':
+      cancelQueue_();
       sendMessage_(chatId, '⏹ Yuborish to‘xtatildi (umumiy xabar va kuzatuv xabarlari).', { replyTo });
       return;
-    }
     default:
       sendMessage_(chatId,
-        'Admin buyruqlari:\n/reload /health /stats\n/top kun · kecha · hafta · oy · hammasi\n' +
+        'Admin buyruqlari:\n/admin — admin sahifa: userlar, guruhlar, xabar yuborish\n/user ism, @username yoki ID — foydalanuvchi kartasi\n' +
+        '/reload /health /stats\n/top kun · kecha · hafta · oy · hammasi\n' +
         '/report — kunlik hisobotni hozir yuborish\n/update — yangilash + hammaga xabar\n' +
         '/broadcast matn\n/cancel',
         { replyTo });
   }
 }
 
+/** Admin commands; the ones with a description are shown in the admin's command menu (setBotUi). */
+const ADMIN_COMMANDS_ = Object.freeze([
+  ['admin', '🛠 Admin sahifa'], ['user', 'Foydalanuvchini topish: /user Ali'], ['top', 'Eng ko‘p so‘ralganlar'],
+  ['report', 'Kunlik hisobot'], ['update', 'Bazani yangilash + hammaga xabar'], ['health', 'Bot holati'],
+  ['reload'], ['stats'], ['broadcast'], ['cancel'],
+]);
+
+function isAdminCommand_(command) {
+  return /^user_\d+$/.test(command) || ADMIN_COMMANDS_.some((c) => c[0] === command);
+}
+
+function healthText_() {
+  const meta = indexMeta_();
+  return '✅ Bot ishlayapti\n' +
+    csvFileStatus_() + '\n' +
+    tradableFileStatus_() + '\n' +
+    webhookStatus_() + '\n' +
+    `📊 Joiz tickerlar: ${meta.halal} · Nojoiz: ${meta.notHalal}\n` +
+    (meta.tradable || meta.notTradable
+      ? `📈 Savdo ro‘yxatida: ${meta.tradable} · Joiz, lekin ro‘yxatda yo‘q (⚠️): ${meta.notTradable}\n`
+      : '') +
+    `📅 Baza: ${databaseDate_(meta)}`;
+}
+
+/** The change report is for the admin only; /update broadcasts just the summary. */
+function reloadReport_(result) {
+  return tx_('uz').DB_UPDATED(result.meta) + formatSources_(result) + formatDiff_(result);
+}
+
+/** /update and the admin page: reload, then the notice to everyone. Returns the admin's report. */
+function updateDatabase_(adminChatId, replyTo) {
+  const result = reloadDatabase_();
+  const report = reloadReport_(result);
+  if (result.dates && result.dates.mismatch) {
+    return report + '\n\n⏸ Hammaga xabar yuborilmadi: fayllar sanasi mos emas. Eskirgan faylni yangilang ' +
+      '(ID o‘zgarmaydi, nomidagi sana ham yangilansin) va /update ni qayta yuboring.';
+  }
+  const sent = startBroadcast_(dbUpdatedTexts_(result.meta), adminChatId, replyTo);
+  return report + (sent.ok ? '' : '\n\n⏸ Hammaga xabar yuborilmadi: ' + escapeHtml_(sent.error));
+}
+
+function cancelQueue_() {
+  const props = PropertiesService.getScriptProperties();
+  props.deleteProperty('BC_JOB');
+  props.deleteProperty('WATCH_JOB');
+}
+
+/* ------------------------------ Users (bot side) ------------------------------ */
+
+/** /admin: the numbers of today + the button that opens the admin page. */
+function adminSummary_() {
+  const today = todayIso_();
+  const people = userSummary_(today, today);
+  const d = periodData_('TOP_DAY', today);
+  return '🛠 <b>Admin sahifa</b>\n\n' +
+    `👤 Userlar: ${people.private} (bugun yangi: ${people.freshUsers}) · 👥 Guruhlar: ${people.groups}\n` +
+    `🔥 Bugun faol: ${Object.keys(periodData_('UTOP_DAY', today).c).length} · 🔎 So‘rovlar: ${d.n}\n` +
+    `🚫 Bloklagan: ${people.blocked}\n\n` +
+    'Kimlar foydalanayotganini ko‘rish uchun pastdagi tugmani bosing. Tugma 15 daqiqa ishlaydi, keyin /admin ni qayta yuboring.';
+}
+
+function adminKeyboard_(adminId) {
+  const url = webAppUrl_();
+  return url ? [[{ text: '🛠 Admin sahifani ochish', web_app: { url: `${url}?admin=${newAdminTicket_(adminId)}` } }]] : null;
+}
+
+/** /user <name | @username | id>, /user_123: a card, or a list when several match. */
+function userSearchText_(query) {
+  if (!query) return 'Foydalanish: <code>/user Ali</code>, <code>/user @username</code> yoki <code>/user 123456</code>';
+  const found = findUsers_(query);
+  if (!found.length) return '❌ Topilmadi: ' + escapeHtml_(query);
+  if (found.length === 1) return userCardText_(found[0]);
+  return `🔎 Topildi: ${found.length}\n\n` +
+    found.sort((a, b) => b.last - a.last).slice(0, 15).map((u) => `${userLine_(u)} — /user_${u.id}`).join('\n') +
+    (found.length > 15 ? '\n…' : '');
+}
+
+function userCardText_(u) {
+  const date = (ms) => (ms ? formatDate_(ms) : '—');
+  return userLine_(u) + '\n' +
+    `🆔 <code>${u.id}</code> · 🌐 ${u.lang}${u.premium ? ' · ⭐ Premium' : ''}${u.blocked ? ' · 🚫 botni bloklagan' : ''}\n\n` +
+    `Birinchi kirish: ${date(u.first)}\nOxirgi faollik: ${date(u.last)}\n` +
+    `So‘rovlar: ${u.requests}\nManba: ${escapeHtml_(u.source || 'noma’lum')}\n` +
+    `Oxirgi tickerlar: ${escapeHtml_(u.recent.join(', ') || '—')}\n` +
+    `Kuzatuv: ${escapeHtml_(u.watch.join(', ') || '—')}` +
+    (u.note ? `\n📝 ${escapeHtml_(u.note)}` : '');
+}
+
+/** Personal message from the admin page. The user answers by replying to it (forwardToAdmins_). */
+function sendAdminMessage_(u, text) {
+  const res = sendMessage_(u.id, tx_(u.lang).ADMIN_MESSAGE(escapeHtml_(text)));
+  if (res.ok) return;
+  if (res.error_code === 403) {
+    setStatus_(u.id, 'blocked');
+    throw new Error('Bu odam botni bloklagan, xabar yetib bormadi.');
+  }
+  throw new Error('Xabar yuborilmadi: ' + (res.description || ''));
+}
+
+function isReplyToAdminMessage_(msg) {
+  const to = msg.reply_to_message;
+  return !!(to && to.from && to.from.is_bot && LANGS.some((l) => {
+    const title = tx_(l).ADMIN_MESSAGE('').split('\n')[0];
+    return String(to.text || '').indexOf(title) === 0;
+  }));
+}
+
+function forwardToAdmins_(msg) {
+  const names = chatNames_(msg.chat, msg.from);
+  const head = '↩️ Xabaringizga javob\n' + userLine_({ id: msg.from.id, name: names[1], username: names[0] }) + `\nKarta: /user_${msg.from.id}`;
+  let ok = false;
+  adminIds_().forEach((id) => {
+    sendMessage_(id, head);
+    if (tg_('forwardMessage', { chat_id: id, from_chat_id: msg.chat.id, message_id: msg.message_id }).ok) ok = true;
+  });
+  const T = tx_(langFor_(msg.chat, msg.from));
+  sendMessage_(msg.chat.id, ok ? T.ADMIN_REPLY_SENT : T.TEMP_ERROR, { replyTo: msg.message_id });
+}
+
 /** Drive files when CSV_FILE_ID is set, otherwise just the Stocks sheet. Returns { meta, skipped, diff, ... }. */
 function reloadDatabase_() {
-  return cfg_('CSV_FILE_ID') ? importFromDrive() : { meta: rebuildCache(), skipped: 0, diff: null };
+  return cfg_('CSV_FILE_ID') ? importFromDrive_() : { meta: rebuildCache_(), skipped: 0, diff: null };
 }
 
 /** Dates of the two files, the tradable list and how the two files agree (admin only). */
@@ -2764,30 +3210,34 @@ function importCsvDocument_(msg) {
 
 /**
  * Two queued jobs, sent from a time trigger (not the webhook) so Telegram isn't kept waiting:
- *   BC_JOB     one message to every chat: { html } or { htmlByLang: { uz, ru } }
+ *   BC_JOB     one message to the chats of a segment: { html } or { htmlByLang: { uz, ru } }, seg
  *   WATCH_JOB  per-user status changes of watched tickers: { changes } (Watch.gs)
  * Progress is kept in the job property; each run sends for ~4.5 min and reschedules
  * itself until both are done.
+ * seg: key of SEGMENTS_ (default: every chat); previewed: the admin page has already sent the
+ * preview. Returns { ok, error }.
  */
-function startBroadcast_(payload, adminChatId, replyTo) {
+function startBroadcast_(payload, adminChatId, replyTo, seg, previewed) {
   const props = PropertiesService.getScriptProperties();
   if (props.getProperty('BC_JOB')) {
     sendMessage_(adminChatId, '⏳ Oldingi yuborish hali tugamagan. To‘xtatish: /cancel', { replyTo });
-    return;
+    return { ok: false, error: 'Oldingi yuborish hali tugamagan.' };
   }
   const byLang = typeof payload === 'object' ? payload : null;
   // Preview to the admin first: catches broken HTML before it goes to everyone.
-  const preview = sendMessage_(adminChatId, byLang ? byLang.uz : payload);
+  const preview = previewed ? { ok: true } : sendMessage_(adminChatId, byLang ? byLang.uz : payload);
   if (!preview.ok) {
     sendMessage_(adminChatId, '❗ Xabar yuborilmadi: ' + escapeHtml_(preview.description || ''), { replyTo });
-    return;
+    return { ok: false, error: 'Telegram matnni qabul qilmadi: ' + (preview.description || '') };
   }
   const job = { admin: adminChatId, offset: 0, sent: 0, failed: 0, blocked: 0 };
+  if (seg && seg !== 'all') job.seg = seg;
   if (byLang) job.htmlByLang = byLang;
   else job.html = payload;
   props.setProperty('BC_JOB', JSON.stringify(job));
   scheduleQueue_();
   sendMessage_(adminChatId, '📤 Yuborish navbatga qo‘yildi (≈1 daqiqada boshlanadi).', { replyTo });
+  return { ok: true };
 }
 
 function scheduleQueue_() {
@@ -2795,7 +3245,11 @@ function scheduleQueue_() {
   if (!pending) ScriptApp.newTrigger('runBroadcast').timeBased().after(1000).create();
 }
 
-/** Trigger handler for the send queue (the name is kept for triggers already scheduled). */
+/**
+ * Trigger handler for the send queue (the name is kept for triggers already scheduled).
+ * No requireOwner_: a one-time trigger may be gone from the trigger list while it runs, and
+ * an outside call can only start an already queued job a little earlier.
+ */
 function runBroadcast() {
   ScriptApp.getProjectTriggers()
     .filter((t) => t.getHandlerFunction() === 'runBroadcast')
@@ -2836,6 +3290,7 @@ function runJob_(key, rows, sh, started) {
     for (let i = job.offset; i < end; i++) {
       const r = rows[i];
       if (r[6] === 'blocked') continue;
+      if (job.seg && !inSegment_(userFromRow_(r), job.seg, started)) continue;
       const lang = normalizeLang_(r[7]) || 'uz';
       let text;
       if (watch) {
@@ -2904,12 +3359,375 @@ function sendBatch_(targets, rows, sh, job) {
   return retry;
 }
 
+// ===== AdminApi.gs =====
+
+/**
+ * Who may do what, and the server side of the admin page (AdminPage.html).
+ *
+ * The web app runs with the owner's rights and is open to everyone, and every function
+ * without a trailing "_" can be called from the browser console (google.script.run).
+ * So: maintenance functions start with requireOwner_, and the admin page has exactly
+ * one public function, adminApi, which checks the session before anything else.
+ *
+ * Way in: /admin (ADMIN_ID only, private chat) -> button with a random ticket, valid 15 min
+ * -> doGet exchanges it for a session, valid 2 h -> every adminApi call checks the session
+ * and that its owner is still in ADMIN_ID. Tickets and sessions are kept in the ADMIN_AUTH
+ * property (the cache drops entries when it is full).
+ */
+
+const TICKET_MS_ = 15 * 60 * 1000;
+const SESSION_MS_ = 2 * 3600 * 1000;
+const INIT_DATA_MAX_AGE_S_ = 86400;
+
+/* ------------------------------ Owner / trigger only ------------------------------ */
+
+/**
+ * Lets through a time trigger of this project (its unguessable id is in the event) and the
+ * owner running the function in the editor. For Mini App visitors the active user is blank.
+ */
+function requireOwner_(e) {
+  const uid = e && e.triggerUid;
+  if (uid && ScriptApp.getProjectTriggers().some((t) => String(t.getUniqueId()) === String(uid))) return;
+  const active = Session.getActiveUser().getEmail();
+  if (active && active === Session.getEffectiveUser().getEmail()) return;
+  console.warn('requireOwner_: ruxsatsiz chaqiruv rad etildi');
+  throw new Error('Ruxsat yo‘q');
+}
+
+/* ------------------------------ Mini App user (initData) ------------------------------ */
+
+function hex_(bytes) {
+  return bytes.map((b) => ('0' + (b & 255).toString(16)).slice(-2)).join('');
+}
+
+/**
+ * The Telegram user of the Mini App, or null when the data is missing, older than a day
+ * or not signed with this bot's token.
+ * https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
+ */
+function verifyInitData_(initData) {
+  const raw = String(initData || '');
+  if (!raw || raw.length > 4096) return null;
+  try {
+    const fields = {};
+    raw.split('&').forEach((p) => {
+      const i = p.indexOf('=');
+      if (i > 0) fields[decodeURIComponent(p.slice(0, i))] = decodeURIComponent(p.slice(i + 1).replace(/\+/g, ' '));
+    });
+    const hash = fields.hash;
+    delete fields.hash;
+    if (!hash || !(Date.now() / 1000 - Number(fields.auth_date) < INIT_DATA_MAX_AGE_S_)) return null;
+    const text = Object.keys(fields).sort().map((k) => `${k}=${fields[k]}`).join('\n');
+    const key = Utilities.computeHmacSha256Signature(botToken_(), 'WebAppData');
+    const sign = Utilities.computeHmacSha256Signature(Utilities.newBlob(text).getBytes(), key);
+    if (hex_(sign) !== hash) return null;
+    const user = JSON.parse(fields.user || 'null');
+    return user && user.id ? user : null;
+  } catch (err) {
+    console.warn('verifyInitData_: ' + err);
+    return null;
+  }
+}
+
+/* ------------------------------ Tickets and sessions ------------------------------ */
+
+/** Live entries { token: { id, kind: 't' | 's', exp } }. */
+function readAdminAuth_() {
+  const all = JSON.parse(PropertiesService.getScriptProperties().getProperty('ADMIN_AUTH') || '{}');
+  const now = Date.now();
+  Object.keys(all).forEach((k) => {
+    if (!(all[k].exp > now)) delete all[k];
+  });
+  return all;
+}
+
+function addAdminToken_(adminId, kind, ms) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const all = readAdminAuth_();
+    // Newest 20 are plenty for a few admins and keep the property small (limit 9 KB).
+    Object.keys(all).sort((a, b) => all[b].exp - all[a].exp).slice(19).forEach((k) => delete all[k]);
+    const token = newSecret_();
+    all[token] = { id: String(adminId), kind, exp: Date.now() + ms };
+    PropertiesService.getScriptProperties().setProperty('ADMIN_AUTH', JSON.stringify(all));
+    return token;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Admin id of a live token of this kind, or null. */
+function adminOf_(token, kind) {
+  if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) return null;
+  const all = readAdminAuth_();
+  const entry = Object.prototype.hasOwnProperty.call(all, token) ? all[token] : null;
+  return entry && entry.kind === kind && isAdmin_(entry.id) ? entry.id : null;
+}
+
+function newAdminTicket_(adminId) {
+  return addAdminToken_(adminId, 't', TICKET_MS_);
+}
+
+/** Page for ?admin=<ticket>. Without a valid ticket the page only says to send /admin again. */
+function adminPage_(ticket) {
+  const adminId = adminOf_(ticket, 't');
+  const page = HtmlService.createTemplateFromFile('AdminPage');
+  page.session = adminId ? addAdminToken_(adminId, 's', SESSION_MS_) : '';
+  console.log(adminId ? 'Admin sahifa ochildi: ' + adminId : 'Admin sahifa: yaroqsiz havola');
+  return page.evaluate()
+    .setTitle('Admin')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL); // Telegram Web shows it in a frame
+}
+
+/* ------------------------------ API of the admin page ------------------------------ */
+
+/** Returns JSON: { ok: true, data } or { ok: false, error } (error "auth" = session over). */
+function adminApi(token, action, args) {
+  const adminId = adminOf_(token, 's');
+  if (!adminId) return JSON.stringify({ ok: false, error: 'auth' });
+  if (!Object.prototype.hasOwnProperty.call(ADMIN_ACTIONS_, action)) return JSON.stringify({ ok: false, error: 'Noma’lum amal' });
+  const entry = ADMIN_ACTIONS_[action];
+  if (entry.write) console.log(`Admin ${adminId}: ${action}`);
+  try {
+    return JSON.stringify({ ok: true, data: entry.run(args || {}, adminId) });
+  } catch (err) {
+    console.warn(err && err.stack ? err.stack : err); // the admin sees the message on the page
+    return JSON.stringify({ ok: false, error: String((err && err.message) || err) });
+  }
+}
+
+const ADMIN_ACTIONS_ = Object.freeze({
+  overview: { run: () => apiOverview_() },
+  users: { run: (a) => apiUsers_(a) },
+  user: { run: (a) => apiUser_(a.id) },
+  groups: { run: () => apiGroups_() },
+  segments: { run: () => apiSegments_() },
+  system: { run: () => apiSystem_() },
+  note: { write: true, run: (a) => apiNote_(a.id, a.note) },
+  message: { write: true, run: (a) => sendAdminMessage_(userById_(a.id), requiredText_(a.text, 3000)) || {} },
+  card: { write: true, run: (a, adminId) => apiSendCard_(a.id, adminId) },
+  preview: { write: true, run: (a, adminId) => apiPreview_(a.text, adminId) },
+  broadcast: { write: true, run: (a, adminId) => apiBroadcast_(a, adminId) },
+  cancel: { write: true, run: () => cancelQueue_() || {} },
+  reload: { write: true, run: () => ({ text: plainText_(reloadReport_(reloadDatabase_())) }) },
+  update: { write: true, run: (a, adminId) => ({ text: plainText_(updateDatabase_(adminId)) }) },
+  notify: { write: true, run: (a) => setCfg_('NOTIFY_NEW', a.on ? 'on' : 'off') || {} },
+  refresh: { write: true, run: (a) => apiRefreshProfiles_(a.offset) },
+});
+
+/** Bot HTML -> text for the page, which only ever uses textContent. */
+function plainText_(html) {
+  return String(html).replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+
+function requiredText_(s, max) {
+  const text = String(s || '').trim();
+  if (!text) throw new Error('Matn bo‘sh.');
+  if (text.length > max) throw new Error(`Matn juda uzun (${text.length}/${max}).`);
+  return text;
+}
+
+function userById_(id) {
+  const u = readUsers_().filter((x) => x.id === String(id))[0];
+  if (!u) throw new Error('Foydalanuvchi topilmadi.');
+  return u;
+}
+
+/** Tickers -> [{ ticker, status, count }] for the page. */
+function withStatus_(pairs) {
+  const status = {};
+  lookupTickers_(pairs.map((p) => p[0])).forEach((r) => (status[r.ticker] = r.status));
+  return pairs.map((p) => ({ ticker: p[0], status: status[p[0]], count: p[1] }));
+}
+
+function apiOverview_() {
+  const now = Date.now();
+  const today = todayIso_();
+  const users = readUsers_();
+  const people = users.filter((u) => u.private);
+  const count = (seg) => people.filter((u) => inSegment_(u, seg, now)).length;
+  const day = periodData_('TOP_DAY', today);
+  const activeToday = Object.keys(periodData_('UTOP_DAY', today).c).length;
+
+  // New users come from FirstSeen, so that line covers the time before the Daily sheet too.
+  const fresh = {};
+  people.forEach((u) => {
+    if (u.first) {
+      const d = Utilities.formatDate(new Date(u.first), REPORT_TZ, 'yyyy-MM-dd');
+      fresh[d] = (fresh[d] || 0) + 1;
+    }
+  });
+  const daily = readDaily_();
+  daily[today] = { requests: day.n, active: activeToday };
+  const days = [];
+  for (let d = today, i = 0; i < 30; i++, d = previousDay(d)) {
+    const row = daily[d];
+    days.unshift({ day: d, fresh: fresh[d] || 0, active: row ? row.active : null, requests: row ? row.requests : null });
+  }
+
+  const sources = {};
+  people.forEach((u) => (sources[u.source || 'noma’lum (eski)'] = (sources[u.source || 'noma’lum (eski)'] || 0) + 1));
+  const week = withStatus_(topCounts(periodData_('TOP_WEEK', periodIds(today).week).c, LIMITS.TOP_CAP));
+  return {
+    users: people.length,
+    freshToday: fresh[today] || 0,
+    fresh7: count('new7'),
+    activeToday,
+    active7: people.filter((u) => !u.blocked && inSegment_(u, 'active7', now)).length,
+    blocked: people.filter((u) => u.blocked).length,
+    groups: users.filter((u) => !u.private && !u.blocked).length,
+    requestsToday: day.n,
+    requestsAll: readStats_().requests,
+    days,
+    top: week.slice(0, 10),
+    missing: week.filter((t) => t.status === STATUS.NOT_FOUND).slice(0, 10),
+    sources: topCounts(sources, 8),
+    bot: cfg_('BOT_USERNAME', ''),
+  };
+}
+
+const USERS_PAGE_ = 50;
+const USER_SORTS_ = Object.freeze({
+  last: (a, b) => b.last - a.last,
+  first: (a, b) => b.first - a.first,
+  requests: (a, b) => b.requests - a.requests || b.last - a.last,
+});
+
+/** { q, filter, sort, page } -> one page of users + the size of every filter. */
+function apiUsers_(a) {
+  const now = Date.now();
+  const all = findUsers_(a.q);
+  const filters = {
+    all: () => true,
+    new7: (u) => inSegment_(u, 'new7', now),
+    active7: (u) => !u.blocked && inSegment_(u, 'active7', now),
+    sleep30: (u) => !u.blocked && inSegment_(u, 'sleep30', now),
+    watch: (u) => u.watch.length > 0,
+    ru: (u) => u.lang === 'ru',
+    blocked: (u) => u.blocked,
+  };
+  const counts = {};
+  Object.keys(filters).forEach((k) => (counts[k] = all.filter(filters[k]).length));
+  const filter = Object.prototype.hasOwnProperty.call(filters, a.filter) ? a.filter : 'all';
+  const sort = Object.prototype.hasOwnProperty.call(USER_SORTS_, a.sort) ? a.sort : 'last';
+  const page = Math.max(0, Math.floor(Number(a.page) || 0));
+  const list = all.filter(filters[filter]).sort(USER_SORTS_[sort]);
+  return { counts, total: list.length, page, pageSize: USERS_PAGE_, rows: list.slice(page * USERS_PAGE_, (page + 1) * USERS_PAGE_) };
+}
+
+function apiUser_(id) {
+  const u = userById_(id);
+  const ids = periodIds(todayIso_());
+  const used = (P) => periodData_('UTOP_' + P, ids[P.toLowerCase()]).c[u.id] || 0;
+  u.today = used('DAY');
+  u.week = used('WEEK');
+  u.month = used('MONTH');
+  u.recent = withStatus_(u.recent.map((t) => [t, 0]));
+  u.watch = withStatus_(u.watch.map((t) => [t, 0]));
+  return u;
+}
+
+function apiNote_(id, note) {
+  const text = String(note || '').trim().slice(0, 200);
+  const sh = getSheet_(SHEETS.USERS);
+  ensureUserColumns_(sh);
+  const rec = freshRecord_(String(id), sh);
+  if (!rec.row) throw new Error('Foydalanuvchi topilmadi.');
+  sh.getRange(rec.row, USER_COL.NOTE).setValue(safeCell_(text));
+  return { note: text };
+}
+
+/** The card goes to the admin's chat: only there can a profile without @username be opened. */
+function apiSendCard_(id, adminId) {
+  const res = sendMessage_(adminId, userCardText_(userById_(id)));
+  if (!res.ok) throw new Error(res.description || 'Yuborilmadi');
+  return {};
+}
+
+function apiGroups_() {
+  const groups = readUsers_().filter((u) => !u.private).sort((a, b) => b.last - a.last);
+  const asked = groups.filter((g) => !g.blocked).slice(0, 40);
+  if (asked.length) {
+    UrlFetchApp.fetchAll(asked.map((g) => tgRequest_('getChatMemberCount', { chat_id: g.id }))).forEach((res, i) => {
+      try {
+        const body = JSON.parse(res.getContentText());
+        if (body.ok) asked[i].members = body.result;
+      } catch (err) { /* the size is optional */ }
+    });
+  }
+  return { rows: groups.slice(0, 200), total: groups.length };
+}
+
+/** Chats each audience would reach (blocked ones are never sent to) + the running job. */
+function apiSegments_() {
+  const now = Date.now();
+  const users = readUsers_().filter((u) => !u.blocked);
+  const counts = {};
+  Object.keys(SEGMENTS_).forEach((k) => (counts[k] = users.filter((u) => inSegment_(u, k, now)).length));
+  const raw = PropertiesService.getScriptProperties().getProperty('BC_JOB');
+  const job = raw ? JSON.parse(raw) : null;
+  return { counts, job: job ? { sent: job.sent, blocked: job.blocked, failed: job.failed } : null };
+}
+
+/** Sends the text to the admin only, which also checks its HTML. */
+function apiPreview_(text, adminId) {
+  const res = sendMessage_(adminId, requiredText_(text, 4000));
+  if (!res.ok) throw new Error('Telegram matnni qabul qilmadi: ' + (res.description || ''));
+  return {};
+}
+
+function apiBroadcast_(a, adminId) {
+  const text = requiredText_(a.text, 4000);
+  inSegment_({ watch: [] }, a.seg); // throws for an unknown segment
+  const res = startBroadcast_(text, adminId, null, a.seg, true);
+  if (!res.ok) throw new Error(res.error);
+  return {};
+}
+
+function apiSystem_() {
+  return { health: plainText_(healthText_()), notify: cfg_('NOTIFY_NEW') !== 'off', admins: adminIds_().length };
+}
+
+/**
+ * Names and @usernames of users seen before they were refreshed on every request:
+ * asks Telegram (getChat) for 100 users per call; the page repeats with `next` until null.
+ */
+function apiRefreshProfiles_(offset) {
+  const users = readUsers_().filter((u) => u.private);
+  const from = Math.max(0, Math.floor(Number(offset) || 0));
+  const part = users.slice(from, from + 100);
+  const sh = getSheet_(SHEETS.USERS);
+  let changed = 0;
+  for (let i = 0; i < part.length; i += 25) {
+    const batch = part.slice(i, i + 25);
+    UrlFetchApp.fetchAll(batch.map((u) => tgRequest_('getChat', { chat_id: u.id }))).forEach((res, k) => {
+      let body = {};
+      try {
+        body = JSON.parse(res.getContentText());
+      } catch (err) { /* skipped below */ }
+      if (!body.ok) return; // deleted account or never started the bot
+      const names = chatNames_({ type: 'private' }, body.result);
+      if (!names[1]) return; // deleted account: keep the name we know
+      if (names[0] === batch[k].username && names[1] === batch[k].name) return;
+      const rec = freshRecord_(batch[k].id, sh);
+      if (!rec.row) return;
+      sh.getRange(rec.row, USER_COL.USERNAME, 1, 2).setValues([[names[0], safeCell_(names[1])]]);
+      changed++;
+    });
+    if (i + 25 < part.length) Utilities.sleep(1000); // Telegram: ~30 requests per second
+  }
+  const next = from + part.length;
+  return { changed, done: next, total: users.length, next: next < users.length && part.length ? next : null };
+}
+
 // ===== Main.gs =====
 
 /**
  * Web App entry points.
  *   doPost — Telegram webhook (URL: WEB_APP_URL?key=WEBHOOK_SECRET)
- *   doGet  — Telegram Mini App page
+ *   doGet  — Telegram Mini App page; ?admin=<ticket> from the /admin button: admin page
  */
 
 function doPost(e) {
@@ -2929,7 +3747,9 @@ function doPost(e) {
   return ok_();
 }
 
-function doGet() {
+function doGet(e) {
+  const ticket = ((e && e.parameter) || {}).admin;
+  if (ticket !== undefined) return adminPage_(ticket);
   return HtmlService.createHtmlOutputFromFile('MiniApp')
     .setTitle('Joiz Tekshiruv')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1')
@@ -2991,9 +3811,13 @@ function isDuplicate_(updateId) {
  *   5. installTriggers() — cache refresh every 4 h, webhook watchdog every 15 min, admin report 09:00
  *   6. importFromDrive() — loads the database from CSV_FILE_ID (+ TRADABLE_FILE_ID); later: /update in the bot
  * All of them are safe to run again.
+ *
+ * Every function without a trailing "_" can be called by anyone who opens the Mini App
+ * (google.script.run), so each one here starts with requireOwner_ (AdminApi.gs).
  */
 
-function setup() {
+function setup(e) {
+  requireOwner_(e);
   if (!cfg_('SHEET_ID')) {
     const ss = SpreadsheetApp.create(DB_SHEET_NAME);
     setCfg_('SHEET_ID', ss.getId());
@@ -3032,20 +3856,23 @@ function ensureSheet_(ss, name, header) {
   return sh;
 }
 
-function setupWebhook() {
+function setupWebhook(e) {
+  requireOwner_(e);
   const res = setWebhook_(true);
   console.log(res.ok ? 'Webhook o‘rnatildi' : 'Xato: ' + res.description);
-  getWebhookInfo();
+  getWebhookInfo(e);
 }
 
 /** Logs webhook status without printing the secret key. */
-function getWebhookInfo() {
+function getWebhookInfo(e) {
+  requireOwner_(e);
   const info = tg_('getWebhookInfo');
   if (info.ok && info.result.url) info.result.url = info.result.url.replace(/key=[^&]+/, 'key=***');
   console.log(JSON.stringify(info, null, 2));
 }
 
-function deleteWebhook() {
+function deleteWebhook(e) {
+  requireOwner_(e);
   console.log(JSON.stringify(tg_('deleteWebhook')));
 }
 
@@ -3053,7 +3880,8 @@ function deleteWebhook() {
  * Command menu, description and Mini App button. Uzbek is the default; Russian is
  * shown to users whose Telegram app is in Russian (language_code 'ru').
  */
-function setBotUi() {
+function setBotUi(e) {
+  requireOwner_(e);
   tg_('setMyName', { name: BOT_NAME });
   LANGS.forEach((lang) => {
     const T = tx_(lang);
@@ -3064,6 +3892,11 @@ function setBotUi() {
     tg_('setMyDescription', Object.assign({ description: T.DESCRIPTION }, scope));
     tg_('setMyShortDescription', Object.assign({ short_description: T.SHORT_DESCRIPTION }, scope));
   });
+  // The admins' own chat menu: the usual commands after the admin ones.
+  adminIds_().forEach((id) => tg_('setMyCommands', {
+    commands: ADMIN_COMMANDS_.filter((c) => c[1]).concat(TEXTS.uz.COMMANDS).map((c) => ({ command: c[0], description: c[1] })),
+    scope: { type: 'chat', chat_id: Number(id) },
+  }));
   const url = webAppUrl_();
   if (url) {
     tg_('setChatMenuButton', {
@@ -3074,7 +3907,8 @@ function setBotUi() {
   console.log('Buyruqlar va Mini App tugmasi o‘rnatildi');
 }
 
-function installTriggers() {
+function installTriggers(e) {
+  requireOwner_(e);
   ScriptApp.getProjectTriggers()
     .filter((t) => ['rebuildCache', 'checkWebhook', 'dailyReport'].indexOf(t.getHandlerFunction()) !== -1)
     .forEach((t) => ScriptApp.deleteTrigger(t));
@@ -3088,7 +3922,8 @@ function installTriggers() {
 }
 
 /** Quick self-test from the editor: looks up a few tickers from the current cache. */
-function testLookup() {
+function testLookup(e) {
+  requireOwner_(e);
   console.log(JSON.stringify(getMeta()));
   console.log(JSON.stringify(checkText('TTD AAPL MSFT XYZ')));
 }
@@ -3111,7 +3946,8 @@ function testLookup() {
 
 const ALERT_EVERY_MS_ = 6 * 3600 * 1000;
 
-function checkWebhook() {
+function checkWebhook(e) {
+  requireOwner_(e);
   const info = tg_('getWebhookInfo');
   if (!info.ok) {
     throw new Error(`Telegram getWebhookInfo xatosi (${info.error_code || '?'}): ${info.description || ''}. BOT_TOKEN’ni tekshiring.`);
@@ -3181,10 +4017,7 @@ function alertAdmin_(kind, html) {
   const last = Number(props.getProperty(key) || 0);
   if (Date.now() - last < ALERT_EVERY_MS_) return;
   props.setProperty(key, String(Date.now()));
-  String(cfg_('ADMIN_ID', ''))
-    .split(/[\s,]+/)
-    .filter(Boolean)
-    .forEach((id) => sendMessage_(id, html));
+  adminIds_().forEach((id) => sendMessage_(id, html));
 }
 
 /** "https://example.com/path?x=1" -> "example.com" (never prints tokens or keys). */

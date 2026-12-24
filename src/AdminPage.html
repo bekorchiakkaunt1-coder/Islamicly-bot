@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #f4f6f3; --card: #ffffff; --text: #16211b; --muted: #5d6b62; --line: #e3e8e4;
+      --brand: #2e6b4f; --brand-text: #ffffff; --mark: #1f8a4c; --press: #e9eeea;
+      --ok: #1f8a4c; --bad: #b83425; --warn: #96610f; --bad-bg: #fbe9e7;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111714; --card: #1b231e; --text: #e8efe9; --muted: #9dada2; --line: #2d3932;
+        --brand: #2f7555; --mark: #2f9e67; --press: #26312a;
+        --ok: #5fd08d; --bad: #f08a7e; --warn: #e8b35a; --bad-bg: #3b1d1a;
+      }
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    button, input, textarea, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    :focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
+    nav { position: sticky; top: 0; z-index: 2; background: var(--brand); color: var(--brand-text); }
+    nav div { display: flex; max-width: 640px; margin: 0 auto; }
+    nav button {
+      flex: 1 1 auto; border: 0; background: none; padding: 14px 4px 11px; font-size: 14px; font-weight: 600;
+      opacity: .75; border-bottom: 3px solid transparent;
+    }
+    nav button[aria-selected="true"] { opacity: 1; border-bottom-color: currentColor; }
+    nav button:focus-visible { outline-color: currentColor; outline-offset: -4px; }
+    main { max-width: 640px; margin: 0 auto; padding: 16px 16px 40px; }
+    h2 { font-size: 16px; margin: 26px 0 8px; }
+    h2:first-child { margin-top: 0; }
+    p { margin: 0 0 10px; }
+    .muted { color: var(--muted); font-size: 14px; }
+    .error { color: var(--bad); }
+    .card { background: var(--card); border-radius: 14px; padding: 14px; }
+
+    .kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .kpi b { display: block; font-size: 26px; line-height: 1.15; font-weight: 650; }
+    .kpi span { font-size: 14px; color: var(--muted); }
+    @media (min-width: 520px) { .kpis { grid-template-columns: repeat(4, 1fr); } }
+
+    .chips { display: flex; gap: 6px; overflow-x: auto; margin: 0 -16px 10px; padding: 2px 16px; scrollbar-width: none; }
+    .chips::-webkit-scrollbar { display: none; }
+    .chip {
+      flex: none; border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 6px 12px; font-size: 14px;
+    }
+    .chip[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: var(--brand-text); }
+
+    .chart { position: relative; }
+    .cols { display: flex; align-items: flex-end; height: 140px; border-bottom: 1px solid var(--line); }
+    .col { flex: 1; height: 100%; display: flex; align-items: flex-end; justify-content: center; padding: 0 1px; border: 0; background: none; }
+    .col i { display: block; width: 100%; max-width: 24px; background: var(--mark); border-radius: 4px 4px 0 0; }
+    .col:hover i, .col:focus-visible i { opacity: .7; }
+    .axis { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); padding-top: 4px; }
+    .tip { font-size: 14px; color: var(--muted); min-height: 22px; margin-bottom: 6px; }
+    .tip b { color: var(--text); font-size: 16px; }
+    details { margin-top: 10px; font-size: 14px; }
+    summary { cursor: pointer; color: var(--muted); }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    th, td { text-align: right; padding: 4px 0; border-bottom: 1px solid var(--line); font-weight: 400; }
+    th { color: var(--muted); }
+    th:first-child, td:first-child { text-align: left; }
+
+    .bars { display: grid; grid-template-columns: fit-content(170px) 1fr auto; gap: 8px 10px; align-items: center; font-size: 15px; }
+    .bar { display: contents; } /* one grid for all rows: every bar starts at the same line */
+    .bar i { display: block; height: 10px; min-width: 3px; background: var(--mark); border-radius: 0 4px 4px 0; }
+    .bar > span { min-width: 74px; overflow-wrap: break-word; }
+    .bar b { font-variant-numeric: tabular-nums; font-weight: 600; }
+
+    .list { background: var(--card); border-radius: 14px; overflow: hidden; }
+    .item {
+      display: flex; width: 100%; gap: 12px; justify-content: space-between; align-items: flex-start; text-align: left;
+      padding: 11px 14px; background: none; border: 0; border-bottom: 1px solid var(--line);
+    }
+    .item:last-child { border-bottom: 0; }
+    button.item:active, button.item:hover { background: var(--press); }
+    .item > span { min-width: 0; overflow-wrap: anywhere; }
+    .item .n { font-weight: 600; }
+    .item small { display: block; font-size: 14px; color: var(--muted); }
+    .item .r { flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+    .tag { font-size: 13px; font-weight: 600; margin-left: 6px; white-space: nowrap; }
+    .tag.new { color: var(--ok); } .tag.off { color: var(--bad); }
+
+    input, textarea, select { width: 100%; border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 11px 13px; }
+    textarea { min-height: 110px; resize: vertical; }
+    label { display: block; font-size: 14px; color: var(--muted); margin: 12px 0 5px; }
+    .row { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+    .row > select { width: auto; flex: 1; }
+    .btn { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 11px 16px; font-weight: 600; text-decoration: none; color: inherit; }
+    .btn.main { background: var(--brand); border-color: var(--brand); color: var(--brand-text); }
+    .btn:disabled { opacity: .55; cursor: default; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .confirm { background: var(--bad-bg); border-radius: 12px; padding: 12px 14px; margin-top: 12px; }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: 7px 14px; margin: 0; font-size: 15px; }
+    dt { color: var(--muted); }
+    dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 15px; margin: 0; }
+    code { user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; }
+    .busy { opacity: .5; }
+  </style>
+</head>
+<body data-session="<?= session ?>">
+  <nav hidden id="nav"><div role="tablist" id="tabs"></div></nav>
+  <main id="view" aria-live="polite"></main>
+
+  <script>
+    const SESSION = document.body.dataset.session;
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg) { try { tg.ready(); tg.expand(); } catch (e) {} }
+
+    /* Names, notes and titles are typed by strangers: they only ever reach the page as text. */
+    function h(tag, props, ...kids) {
+      const n = document.createElement(tag);
+      Object.entries(props || {}).forEach(([k, v]) => {
+        if (v === undefined || v === null || v === false) return;
+        if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+        else if (k === 'text') n.textContent = v;
+        else if (k === 'value') n.value = v;
+        else if (k === 'width') n.style.width = v;
+        else if (k === 'height') n.style.height = v;
+        else n.setAttribute(k, v === true ? '' : v);
+      });
+      kids.flat().forEach((c) => { if (c !== null && c !== undefined && c !== false) n.append(c); });
+      return n;
+    }
+
+    function api(action, args) {
+      return new Promise((resolve, reject) => {
+        google.script.run
+          .withSuccessHandler((raw) => {
+            const res = JSON.parse(raw);
+            if (res.ok) resolve(res.data);
+            else if (res.error === 'auth') { expired(); reject(new Error('Sessiya tugadi')); }
+            else reject(new Error(res.error));
+          })
+          .withFailureHandler((err) => reject(new Error((err && err.message) || 'Aloqa uzildi')))
+          .adminApi(SESSION, action, args || {});
+      });
+    }
+
+    const view = document.getElementById('view');
+    const nav = document.getElementById('nav');
+    const num = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, ' ');
+    const p2 = (n) => String(n).padStart(2, '0');
+    const dateTime = (ms) => {
+      if (!ms) return '—';
+      const d = new Date(ms);
+      return `${p2(d.getDate())}.${p2(d.getMonth() + 1)}.${d.getFullYear()} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+    };
+    const dayLabel = (iso) => iso.slice(8) + '.' + iso.slice(5, 7);
+    function ago(ms) {
+      if (!ms) return 'noma’lum';
+      const m = Math.max(0, Math.floor((Date.now() - ms) / 60000));
+      if (m < 2) return 'hozir';
+      if (m < 60) return m + ' daqiqa oldin';
+      if (m < 1440) return Math.floor(m / 60) + ' soat oldin';
+      return Math.floor(m / 1440) + ' kun oldin';
+    }
+    const ICON = { HALAL: '✅', NOT_HALAL: '❌', DOUBTFUL: '⚠️', NOT_FOUND: '❓', CONFLICT: '⚠️' };
+    const tickers = (list) => (list.length ? list.map((t) => `${ICON[t.status] || ''} ${t.ticker}`).join('   ') : '—');
+
+    function expired() {
+      nav.hidden = true;
+      view.replaceChildren(h('h2', { text: 'Havola muddati tugagan' }),
+        h('p', { text: 'Botga /admin yozing va yangi tugmani bosing. Sahifa xavfsizlik uchun 2 soat ishlaydi.' }));
+    }
+
+    /* Only the newest request may draw: a slow answer must not replace a tab opened later. */
+    let turn = 0;
+    async function show(load, draw) {
+      const mine = ++turn;
+      view.classList.add('busy');
+      if (!view.childElementCount) view.append(h('p', { class: 'muted', text: 'Yuklanmoqda…' }));
+      try {
+        const data = await load();
+        if (mine === turn) view.replaceChildren(...draw(data).filter(Boolean));
+      } catch (err) {
+        if (mine === turn && !nav.hidden) {
+          view.replaceChildren(h('p', { class: 'error', text: err.message }),
+            h('button', { class: 'btn', text: 'Qayta urinish', onclick: () => show(load, draw) }));
+        }
+      } finally {
+        if (mine === turn) view.classList.remove('busy');
+      }
+    }
+
+    /* Button that runs an action, stays disabled meanwhile and writes the outcome into `out`. */
+    function actionButton(text, cls, out, run) {
+      const b = h('button', { class: 'btn ' + cls, type: 'button', text });
+      b.addEventListener('click', async () => {
+        b.disabled = true;
+        out.className = 'muted';
+        out.textContent = 'Bajarilmoqda…';
+        try {
+          out.textContent = (await run()) || '';
+        } catch (err) {
+          out.className = 'error';
+          out.textContent = err.message;
+        }
+        b.disabled = false;
+      });
+      return b;
+    }
+
+    /* ------------------------------- Umumiy ------------------------------- */
+
+    const METRICS = [['fresh', 'Yangi userlar', 'yangi'], ['active', 'Faol userlar', 'faol'], ['requests', 'So‘rovlar', 'so‘rov']];
+    let metric = 'fresh';
+
+    function chart(days) {
+      const box = h('div', { class: 'card chart' });
+      const draw = () => {
+        const [key, , unit] = METRICS.find((m) => m[0] === metric);
+        const known = days.filter((d) => d[key] !== null);
+        const max = Math.max(1, ...known.map((d) => d[key]));
+        const tip = h('div', { class: 'tip' });
+        const say = (d) => tip.replaceChildren(h('b', { text: d[key] === null ? '—' : num(d[key]) }), ` ${unit}, ${dayLabel(d.day)}`);
+        const total = known.reduce((s, d) => s + d[key], 0);
+        const rest = () => (key === 'active'
+          ? tip.replaceChildren(h('b', { text: num(max) }), ' — eng faol kunda')
+          : tip.replaceChildren(h('b', { text: num(total) }), ` ${unit}, 30 kunda`));
+        rest();
+        box.replaceChildren(
+          h('div', { class: 'chips' }, METRICS.map(([k, label]) => h('button', {
+            class: 'chip', type: 'button', text: label, 'aria-pressed': String(k === metric), onclick: () => { metric = k; draw(); },
+          }))),
+          tip,
+          h('div', { class: 'cols', onpointerleave: rest }, days.map((d) => h('button', {
+            class: 'col', type: 'button', 'aria-label': `${dayLabel(d.day)}: ${d[key] === null ? 'ma’lumot yo‘q' : d[key]}`,
+            onpointerenter: () => say(d), onfocus: () => say(d), onclick: () => say(d),
+          }, d[key] ? h('i', { height: Math.max(3, (d[key] / max) * 100) + '%' }) : null))),
+          h('div', { class: 'axis' }, [days[0], days[14], days[29]].map((d) => h('span', { text: dayLabel(d.day) }))),
+          known.length < days.length ? h('p', { class: 'muted', text: 'Kunlik hisob ' + dayLabel(known[0].day) + ' dan yig‘ila boshlagan.' }) : '',
+          h('details', {}, h('summary', { text: 'Jadval' }), h('table', {},
+            h('tr', {}, ['Kun', 'Yangi', 'Faol', 'So‘rov'].map((t) => h('th', { text: t }))),
+            days.slice().reverse().map((d) => h('tr', {},
+              [dayLabel(d.day), d.fresh, d.active, d.requests].map((v) => h('td', { text: v === null ? '—' : v })))))));
+      };
+      draw();
+      return box;
+    }
+
+    function bars(pairs) {
+      const max = Math.max(1, ...pairs.map((p) => p[1]));
+      return h('div', { class: 'card bars' }, pairs.map(([label, n]) =>
+        h('div', { class: 'bar' }, h('span', { text: label }), h('i', { width: (n / max) * 100 + '%' }), h('b', { text: num(n) }))));
+    }
+
+    function overview() {
+      show(() => api('overview'), (d) => {
+        const kpi = (n, label) => h('div', { class: 'card kpi' }, h('b', { text: num(n) }), h('span', { text: label }));
+        const link = h('code');
+        const name = h('input', {
+          placeholder: 'instagram', maxlength: 40, 'aria-label': 'Manba nomi', autocapitalize: 'none',
+          oninput: () => {
+            const v = name.value.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+            link.textContent = v ? `https://t.me/${d.bot}?start=src-${v}` : '';
+          },
+        });
+        return [
+          h('div', { class: 'kpis' }, kpi(d.users, 'jami user'), kpi(d.freshToday, 'bugun yangi'), kpi(d.activeToday, 'bugun faol'),
+            kpi(d.requestsToday, 'bugungi so‘rov'), kpi(d.fresh7, '7 kunda yangi'), kpi(d.active7, '7 kunda faol'),
+            kpi(d.blocked, 'botni bloklagan'), kpi(d.groups, 'guruh')),
+          h('h2', { text: 'Oxirgi 30 kun' }), chart(d.days),
+          h('h2', { text: 'Bu hafta eng ko‘p so‘ralgan' }),
+          d.top.length ? bars(d.top.map((t) => [`${ICON[t.status] || ''} ${t.ticker}`, t.count])) : h('p', { class: 'muted', text: 'Bu hafta hali so‘rov yo‘q.' }),
+          d.missing.length ? h('h2', { text: 'So‘ralgan, lekin ro‘yxatda yo‘q' }) : null,
+          d.missing.length ? bars(d.missing.map((t) => [t.ticker, t.count])) : null,
+          h('h2', { text: 'Userlar qayerdan kelgan' }),
+          d.sources.length ? bars(d.sources) : null,
+          h('label', { text: 'Reklama joyi uchun alohida havola yasash (nomini lotincha yozing)' }), name, h('p', { class: 'muted' }, link),
+        ];
+      });
+    }
+
+    /* ------------------------------- Userlar ------------------------------- */
+
+    const FILTERS = [['all', 'Hammasi'], ['new7', 'Yangi'], ['active7', 'Faol'], ['sleep30', '30+ kun jim'], ['watch', 'Kuzatuvi bor'],
+      ['ru', 'Rus tilida'], ['blocked', 'Bloklagan']];
+    const SORTS = [['last', 'Oxirgi faollik bo‘yicha'], ['requests', 'So‘rovlar soni bo‘yicha'], ['first', 'Yangi kelganlar oldin']];
+    const list = { q: '', filter: 'all', sort: 'last', page: 0 };
+
+    function users() {
+      const results = h('div');
+      const chips = h('div', { class: 'chips' });
+      let mine = 0;
+      const load = async () => {
+        const my = ++mine;
+        results.classList.add('busy');
+        try {
+          const d = await api('users', list);
+          if (my !== mine) return;
+          chips.replaceChildren(...FILTERS.map(([k, label]) => h('button', {
+            class: 'chip', type: 'button', text: `${label} ${num(d.counts[k])}`, 'aria-pressed': String(k === list.filter),
+            onclick: () => { list.filter = k; list.page = 0; load(); },
+          })));
+          const pages = Math.ceil(d.total / d.pageSize);
+          const go = (n) => () => { list.page = n; load(); window.scrollTo(0, 0); };
+          results.replaceChildren(
+            d.rows.length ? h('div', { class: 'list' }, d.rows.map(userRow)) : h('p', { class: 'muted', text: 'Hech kim topilmadi.' }),
+            pages > 1 ? h('div', { class: 'actions' },
+              h('button', { class: 'btn', text: 'Oldingi', disabled: d.page === 0, onclick: go(d.page - 1) }),
+              h('button', { class: 'btn', text: 'Keyingi', disabled: d.page >= pages - 1, onclick: go(d.page + 1) }),
+              h('span', { class: 'muted', text: `${d.page + 1} / ${pages}` })) : '');
+        } catch (err) {
+          if (my === mine) results.replaceChildren(h('p', { class: 'error', text: err.message }));
+        }
+        if (my === mine) results.classList.remove('busy');
+      };
+      let timer;
+      const search = h('input', {
+        type: 'search', placeholder: 'Ism, @username, ID yoki izoh', value: list.q, 'aria-label': 'Qidirish',
+        oninput: () => { clearTimeout(timer); timer = setTimeout(() => { list.q = search.value; list.page = 0; load(); }, 350); },
+      });
+      const sort = h('select', { 'aria-label': 'Saralash', onchange: () => { list.sort = sort.value; list.page = 0; load(); } },
+        SORTS.map(([k, label]) => h('option', { value: k, text: label })));
+      sort.value = list.sort;
+      turn++;
+      view.classList.remove('busy');
+      results.append(h('p', { class: 'muted', text: 'Yuklanmoqda…' }));
+      view.replaceChildren(h('div', { class: 'row' }, search), h('div', { class: 'row' }, sort), chips, results);
+      load();
+    }
+
+    function userRow(u) {
+      const fresh = u.first > Date.now() - 7 * 86400000;
+      return h('button', { class: 'item', type: 'button', onclick: () => user(u.id) },
+        h('span', {},
+          h('span', { class: 'n', text: u.name || 'Ismsiz' }),
+          u.blocked ? h('span', { class: 'tag off', text: 'bloklagan' }) : fresh ? h('span', { class: 'tag new', text: 'yangi' }) : null,
+          h('small', { text: u.username || 'ID ' + u.id }),
+          u.note ? h('small', { text: '📝 ' + u.note }) : null),
+        h('span', { class: 'r' }, h('span', { text: num(u.requests) + ' so‘rov' }), h('small', { text: ago(u.last) })));
+    }
+
+    function user(id) {
+      window.scrollTo(0, 0);
+      show(() => api('user', { id }), (u) => {
+        const noteOut = h('p', { class: 'muted' });
+        const note = h('input', { value: u.note, maxlength: 200, id: 'note', placeholder: 'Masalan: Akmal, kursdosh' });
+        const msgOut = h('p', { class: 'muted' });
+        const text = h('textarea', { id: 'msg', maxlength: 3000, placeholder: 'Assalomu alaykum! Bot qanday ishlayapti?' });
+        const cardOut = h('p', { class: 'muted' });
+        const line = (k, v) => [h('dt', { text: k }), h('dd', { text: v })];
+        return [
+          h('p', {}, h('button', { class: 'btn', type: 'button', text: '← Userlar', onclick: users })),
+          h('h2', { text: u.name || 'Ismsiz' }),
+          h('div', { class: 'card' }, h('dl', {},
+            line('Username', u.username || 'yo‘q'), line('Telegram ID', u.id),
+            line('Til', (u.lang === 'ru' ? 'ruscha' : 'o‘zbekcha') + (u.premium ? ', Telegram Premium' : '')),
+            line('Holat', u.blocked ? 'botni bloklagan' : 'faol'),
+            line('Birinchi kirish', dateTime(u.first)), line('Oxirgi faollik', `${dateTime(u.last)} (${ago(u.last)})`),
+            line('So‘rovlar', `${num(u.requests)} (bugun ${u.today}, hafta ${u.week}, oy ${u.month})`),
+            line('Qayerdan kelgan', u.source || 'noma’lum'),
+            line('Oxirgi tickerlar', tickers(u.recent)), line('Kuzatuvida', tickers(u.watch)))),
+          h('div', { class: 'actions' },
+            u.username ? h('a', { class: 'btn', target: '_blank', rel: 'noopener', href: 'https://t.me/' + encodeURIComponent(u.username.slice(1)), text: 'Telegram profili' }) : null,
+            actionButton('Kartani chatga yuborish', '', cardOut, async () => { await api('card', { id: u.id }); return 'Bot chatiga yuborildi. U yerda ismni bossangiz, profil ochiladi.'; })),
+          cardOut,
+          h('label', { for: 'note', text: 'Izohingiz (faqat sizga ko‘rinadi)' }), note,
+          h('div', { class: 'actions' }, actionButton('Izohni saqlash', '', noteOut, async () => { await api('note', { id: u.id, note: note.value }); return 'Saqlandi.'; })), noteOut,
+          h('label', { for: 'msg', text: 'Bot nomidan xabar' }), text,
+          h('div', { class: 'actions' }, actionButton('Xabarni yuborish', 'main', msgOut, async () => {
+            await api('message', { id: u.id, text: text.value });
+            text.value = '';
+            return 'Yuborildi. Bu odam xabarga reply qilsa, javobi bot chatingizga keladi.';
+          })), msgOut,
+        ];
+      });
+    }
+
+    /* ------------------------------- Guruhlar ------------------------------- */
+
+    function groups() {
+      show(() => api('groups'), (d) => [
+        h('h2', { text: `Guruhlar: ${num(d.total)}` }),
+        d.rows.length ? h('div', { class: 'list' }, d.rows.map((g) => h('div', { class: 'item' },
+          h('span', {}, h('span', { class: 'n', text: g.name || 'Nomsiz guruh' }),
+            g.blocked ? h('span', { class: 'tag off', text: 'bot chiqarilgan' }) : null,
+            h('small', { text: [g.username, g.members ? num(g.members) + ' a’zo' : '', g.source].filter(Boolean).join(' · ') || 'ID ' + g.id })),
+          h('span', { class: 'r' }, h('span', { text: num(g.requests) + ' so‘rov' }), h('small', { text: ago(g.last) })))))
+          : h('p', { class: 'muted', text: 'Bot hali birorta guruhga qo‘shilmagan.' }),
+      ]);
+    }
+
+    /* ------------------------------- Xabar ------------------------------- */
+
+    const AUDIENCE = [['users', 'Hamma userlar'], ['groups', 'Guruhlar'], ['all', 'Userlar va guruhlar'], ['uz', 'O‘zbek tilidagilar'], ['ru', 'Rus tilidagilar'],
+      ['new7', '7 kunda yangi kelganlar'], ['active7', '7 kunda faol bo‘lganlar'], ['sleep30', '30+ kun jim turganlar'], ['watch', 'Kuzatuv ro‘yxati borlar']];
+    let draft = '';
+
+    function broadcast() {
+      show(() => api('segments'), (d) => {
+        const out = h('p', { class: 'muted' });
+        const confirm = h('div');
+        const seg = h('select', { id: 'seg', onchange: () => confirm.replaceChildren() },
+          AUDIENCE.map(([k, label]) => h('option', { value: k, text: `${label} — ${num(d.counts[k])}` })));
+        const text = h('textarea', { id: 'text', maxlength: 4000, value: draft, oninput: () => { draft = text.value; confirm.replaceChildren(); } });
+        const ask = () => {
+          const sent = { text: text.value, seg: seg.value };
+          const result = h('p', { class: 'muted' });
+          confirm.replaceChildren(h('div', { class: 'confirm' },
+            h('p', { text: `Namuna bot chatingizga yuborildi. ${num(d.counts[sent.seg])} ta chatga yuborilsinmi? Yuborilgan xabarni qaytarib bo‘lmaydi.` }),
+            h('div', { class: 'actions' },
+              actionButton(`${num(d.counts[sent.seg])} ta chatga yuborish`, 'main', result, async () => {
+                await api('broadcast', sent);
+                draft = '';
+                setTimeout(broadcast, 1500);
+                return 'Navbatga qo‘yildi, 1 daqiqada boshlanadi. Tugagach hisobot bot chatingizga keladi.';
+              }),
+              h('button', { class: 'btn', type: 'button', text: 'Bekor qilish', onclick: () => confirm.replaceChildren() })),
+            result));
+        };
+        const jobOut = h('p', { class: 'muted' });
+        return [
+          h('h2', { text: 'Ommaviy xabar' }),
+          d.job ? h('div', { class: 'card' },
+            h('p', { text: `Hozir yuborilyapti: ${num(d.job.sent)} yetdi, ${num(d.job.blocked)} bloklagan, ${num(d.job.failed)} xato.` }),
+            h('div', { class: 'actions' }, h('button', { class: 'btn', text: 'Yangilash', onclick: broadcast }),
+              actionButton('To‘xtatish', '', jobOut, async () => { await api('cancel'); setTimeout(broadcast, 800); return 'To‘xtatildi.'; })), jobOut) : null,
+          h('label', { for: 'seg', text: 'Kimga' }), seg,
+          h('label', { for: 'text', text: 'Matn (HTML mumkin: <b>qalin</b>, <a href="…">havola</a>)' }), text,
+          h('div', { class: 'actions' }, actionButton('Avval menga namuna', '', out, async () => {
+            confirm.replaceChildren();
+            await api('preview', { text: text.value });
+            ask();
+            return '';
+          })), out, confirm,
+        ];
+      });
+    }
+
+    /* ------------------------------- Tizim ------------------------------- */
+
+    function system() {
+      show(() => api('system'), (d) => {
+        const dbOut = h('pre', { class: 'muted' });
+        const nameOut = h('p', { class: 'muted' });
+        const notifyOut = h('p', { class: 'muted' });
+        const confirm = h('div');
+        let on = d.notify;
+        const label = () => (on ? 'Xabarni o‘chirish' : 'Xabarni yoqish');
+        const notify = actionButton(label(), '', notifyOut, async () => {
+          await api('notify', { on: !on });
+          on = !on;
+          notify.textContent = label();
+          return on ? 'Yoqildi.' : 'O‘chirildi.';
+        });
+        return [
+          h('h2', { text: 'Holat' }), h('div', { class: 'card' }, h('pre', { text: d.health })),
+          h('h2', { text: 'Baza' }), h('p', { class: 'muted', text: 'Drive’dagi fayllarni qayta o‘qiydi. Bir-ikki daqiqa olishi mumkin.' }),
+          h('div', { class: 'actions' },
+            actionButton('Bazani yangilash', 'main', dbOut, async () => (await api('reload')).text),
+            h('button', { class: 'btn', type: 'button', text: 'Yangilash va hammaga xabar', onclick: () => confirm.replaceChildren(h('div', { class: 'confirm' },
+              h('p', { text: 'Baza yangilanadi va hamma user va guruhlarga “Ro‘yxat yangilandi” xabari ketadi.' }),
+              h('div', { class: 'actions' },
+                actionButton('Yangilash va yuborish', 'main', dbOut, async () => { const r = await api('update'); confirm.replaceChildren(); return r.text; }),
+                h('button', { class: 'btn', type: 'button', text: 'Bekor qilish', onclick: () => confirm.replaceChildren() })))) })),
+          confirm, dbOut,
+          h('h2', { text: 'Yangi user haqida xabar' }), h('p', { class: 'muted', text: 'Yangi odam kirganda bot sizga ismi, @username va qayerdan kelganini yozadi. Kuniga 30 tagacha.' }),
+          h('div', { class: 'actions' }, notify), notifyOut,
+          h('h2', { text: 'Profillar' }), h('p', { class: 'muted', text: 'Eski userlarning ismi va @username’ini Telegramdan qayta oladi. Bir marta bosish kifoya, keyin har so‘rovda o‘zi yangilanadi.' }),
+          h('div', { class: 'actions' }, actionButton('Profillarni yangilash', '', nameOut, async () => {
+            let offset = 0;
+            let changed = 0;
+            while (offset !== null) {
+              const r = await api('refresh', { offset });
+              changed += r.changed;
+              nameOut.textContent = `${num(r.done)} / ${num(r.total)}`;
+              offset = r.next;
+            }
+            return `Tayyor. ${num(changed)} ta profil yangilandi.`;
+          })), nameOut,
+        ];
+      });
+    }
+
+    /* ------------------------------- Start ------------------------------- */
+
+    const TABS = [['Umumiy', overview], ['Userlar', users], ['Guruhlar', groups], ['Xabar', broadcast], ['Tizim', system]];
+    TABS.forEach(([label, open]) => {
+      document.getElementById('tabs').append(h('button', {
+        type: 'button', role: 'tab', text: label, 'aria-selected': 'false',
+        onclick: (e) => {
+          document.querySelectorAll('#tabs button').forEach((b) => b.setAttribute('aria-selected', String(b === e.currentTarget)));
+          view.replaceChildren();
+          window.scrollTo(0, 0);
+          open();
+        },
+      }));
+    });
+    if (SESSION) {
+      nav.hidden = false;
+      document.querySelector('#tabs button').click();
+    } else {
+      expired();
+    }
+  </script>
+</body>
+</html>

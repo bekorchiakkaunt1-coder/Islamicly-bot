@@ -103,6 +103,15 @@ const TEXTS = Object.freeze({
     GATE_BUTTON: '▶️ Botni ishga tushirish',
     INLINE_GATE: '▶️ Natija uchun botni ishga tushiring',
 
+    PRIVACY:
+      '🔐 Maxfiylik\n\n' +
+      'Bot siz haqingizda saqlaydi: Telegram ID, ism, @username, til, Premium belgisi, birinchi va oxirgi foydalanish vaqti, ' +
+      'qayerdan kelganingiz, so‘rovlar soni, oxirgi 10 ta tekshirilgan ticker, kuzatuv ro‘yxatingiz va adminning izohi.\n\n' +
+      'Saqlanmaydi: xabarlaringiz matni, to‘liq so‘rovlar tarixi, telefon raqamingiz.\n\n' +
+      'Bu ma’lumotni faqat bot admini ko‘radi. U botni yaxshilash va siz bilan bog‘lanish uchun kerak.',
+    ADMIN_MESSAGE: (html) => `✉️ Bot adminidan xabar\n\n${html}\n\nJavob berish uchun shu xabarga reply qiling.`,
+    ADMIN_REPLY_SENT: '✅ Javobingiz adminga yuborildi.',
+
     INLINE_BUTTON: 'Botni ochish',
     INLINE_ALL: (n) => `📋 Hammasi (${n} ta)`,
 
@@ -116,6 +125,7 @@ const TEXTS = Object.freeze({
       ['portfolio', 'Portfelni tekshirish (50 tagacha)'],
       ['history', 'Ticker status tarixi: /history TTD'],
       ['lang', 'Til / Язык'],
+      ['privacy', 'Qanday ma’lumot saqlanadi'],
       ['help', 'Qanday ishlatish'],
     ],
     DESCRIPTION:
@@ -200,6 +210,15 @@ const TEXTS = Object.freeze({
     GATE_BUTTON: '▶️ Запустить бота',
     INLINE_GATE: '▶️ Запустите бота, чтобы увидеть результат',
 
+    PRIVACY:
+      '🔐 Конфиденциальность\n\n' +
+      'Бот хранит о вас: Telegram ID, имя, @username, язык, отметку Premium, время первого и последнего использования, ' +
+      'откуда вы пришли, количество запросов, последние 10 проверенных тикеров, список отслеживания и заметку админа.\n\n' +
+      'Не хранится: текст сообщений, полная история запросов, номер телефона.\n\n' +
+      'Эти данные видит только админ бота. Они нужны, чтобы улучшать бота и связываться с вами.',
+    ADMIN_MESSAGE: (html) => `✉️ Сообщение от админа бота\n\n${html}\n\nЧтобы ответить, сделайте reply на это сообщение.`,
+    ADMIN_REPLY_SENT: '✅ Ваш ответ отправлен админу.',
+
     INLINE_BUTTON: 'Открыть бота',
     INLINE_ALL: (n) => `📋 Все (${n})`,
 
@@ -213,6 +232,7 @@ const TEXTS = Object.freeze({
       ['portfolio', 'Проверить портфель (до 50)'],
       ['history', 'История статуса: /history TTD'],
       ['lang', 'Til / Язык'],
+      ['privacy', 'Какие данные хранятся'],
       ['help', 'Как пользоваться'],
     ],
     DESCRIPTION:

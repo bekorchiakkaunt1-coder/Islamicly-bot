@@ -87,6 +87,9 @@ texnik xato — `⚠️ Vaqtinchalik xatolik…` (tafsilot faqat Apps Script Exe
 | `/start`, `/help` | hamma | Yo‘riqnoma + Mini App tugmasi |
 | `/check TTD` | hamma | Tekshirish |
 | `/id` | hamma | User ID va Chat ID (ADMIN_ID ni bilish uchun) |
+| `/privacy` | hamma | Bot nima saqlashi |
+| `/admin` | admin | **Admin sahifa**: userlar, guruhlar, xabar yuborish, tizim (pastda batafsil) |
+| `/user Ali`, `/user @nom`, `/user 123` | admin | Foydalanuvchi kartasi |
 | `/reload` | admin | `CSV_FILE_ID` (+ `TRADABLE_FILE_ID`) dagi fayllarni qayta o‘qish + oldingi ro‘yxatga nisbatan o‘zgarishlar |
 | `/health` | admin | Bot, CSV fayl va baza holati |
 | `/stats` | admin | Joiz tickerlar, jami so‘rovlar, tekshirilgan tickerlar, foydalanuvchilar |
@@ -94,6 +97,8 @@ texnik xato — `⚠️ Vaqtinchalik xatolik…` (tafsilot faqat Apps Script Exe
 | `/broadcast matn` | admin | Hammaga xabar (avval sizga namuna keladi) |
 | `/cancel` | admin | Yuborishni to‘xtatish |
 | `.txt` / `.csv` fayl | admin | Drive’siz bazani almashtirish |
+
+Admin buyruqlari faqat bot bilan **shaxsiy chatda** ishlaydi (guruhda userlar ismi ko‘rinib qolmasin).
 
 Qo‘shimcha: **Mini App** (ticker qidiruv, takliflar, oxirgi qidiruvlar) — xuddi shu qoidalar bilan.
 
@@ -115,6 +120,9 @@ Kesh yo‘qolsa avtomatik qayta quriladi; trigger uni har 4 soatda yangilaydi.
 | `src/Data.gs` | Drive CSV → Sheet → kesh, qidiruv |
 | `src/Handlers.gs` | Javoblar, guruh qoidalari, statistika |
 | `src/Admin.gs` | Admin buyruqlari, CSV yuklash, broadcast |
+| `src/AdminApi.gs` | Ruxsatlar (`requireOwner_`, admin sessiyasi, Mini App imzosi) va admin sahifa API’si |
+| `src/AdminPage.html` | Admin sahifa |
+| `src/Users.gs` | `Users` varag‘i: kim, qachon, qayerdan, nechta so‘rov; segmentlar |
 | `src/Config.gs` | Barcha matnlar va sozlamalar |
 | `src/Setup.gs` | Bir martalik sozlash funksiyalari |
 | `src/Telegram.gs` | Bot API wrapper |
@@ -144,8 +152,8 @@ npm i -g @google/clasp && clasp login
 clasp create --type standalone --title "Ticker joizlik bot" --rootDir src
 clasp push
 ```
-**Yoki clasp’siz (brauzerda):** `dist/` dagi 3 ta faylni nusxalang — `Code.gs` (hamma kod bitta faylda),
-`MiniApp.html` (Files → + → HTML, nomi `MiniApp`) va `appsscript.json`
+**Yoki clasp’siz (brauzerda):** `dist/` dagi 4 ta faylni nusxalang — `Code.gs` (hamma kod bitta faylda),
+`MiniApp.html` va `AdminPage.html` (Files → + → HTML, nomlari aynan `MiniApp` va `AdminPage`) hamda `appsscript.json`
 (Project Settings → "Show appsscript.json" ni yoqing). `dist/` ni `node tools/build.js` yaratadi —
 `src/` o‘zgarsa qayta ishga tushiring.
 
@@ -197,6 +205,7 @@ Project Settings → Script Properties:
 node tests/parser.test.js
 node tests/bot.test.js
 node tests/watchdog.test.js
+node tests/admin.test.js  # ruxsatlar, userlar hisobi, admin sahifa API’si
 node tests/flow.test.js   # dist/Code.gs: to‘liq oqimlar, Apps Script xizmatlari soxta
 ```
 
@@ -269,6 +278,40 @@ node tests/flow.test.js   # dist/Code.gs: to‘liq oqimlar, Apps Script xizmatla
 - Har kuni 09:00 (Seul) — kechagi hisobot; dushanba — o‘tgan hafta; oyning 1-kuni — o‘tgan oy (`dailyReport` trigger).
 - Baza 8 kundan eskirsa, ertalabki hisobot boshida eslatma. `/report` — hisobotni hozir olish.
 - Deploydan keyin bir marta: `installTriggers`, `setBotUi`.
+
+## Admin sahifa va foydalanuvchilar (24.12.2026)
+
+### 🛠 Admin sahifa
+Botga `/admin` yozing va tugmani bosing. Tugma 15 daqiqa, ochilgan sahifa 2 soat ishlaydi.
+
+- **Umumiy** — jami, yangi, faol va bloklagan userlar, 30 kunlik grafik, top tickerlar, userlar qayerdan kelgani.
+- **Userlar** — qidiruv (ism, @username, ID, izoh), filtrlar, saralash. Kartada: kirgan vaqti, so‘rovlar soni, oxirgi 10 ticker,
+  kuzatuvi, **izohingiz** va bot nomidan shaxsiy xabar. User xabarga reply qilsa, javobi sizga keladi.
+- **Guruhlar** — a’zolar soni, kim qo‘shgani, faolligi.
+- **Xabar** — tanlangan guruhga (til, faol, jim va hokazo): avval o‘zingizga namuna, keyin tasdiqlash.
+- **Tizim** — holat, bazani yangilash, yangi user xabarini yoqish/o‘chirish, eski profillarni yangilash.
+
+### 🆕 Yangi user xabari va manbalar
+- Yangi odam kirsa bot sizga yozadi: ism, @username, til, manba (kuniga 30 tagacha; o‘chirish — Tizim bo‘limida).
+- Har bir reklama joyiga alohida havola: `t.me/Islamiclybot?start=src-instagram` → manba `instagram`.
+
+### Nima saqlanadi
+- `Users` varag‘i: `Requests`, `Recent` (oxirgi 10 ticker), `Source`, `Premium`, `Note` ustunlari. `Requests` shu versiyadan boshlab sanaydi.
+- `Daily` varag‘i: har kuni 09:00 da kechagi so‘rovlar, faol va yangi userlar.
+- Xabarlar matni va to‘liq so‘rovlar tarixi **saqlanmaydi**. Telefon raqamini Telegram bermaydi.
+- Mini App so‘rovi Telegram imzosi (`initData`) bilan userga yoziladi; imzo kelmasa javob beriladi, lekin userga yozilmaydi.
+
+### 🔐 Xavfsizlik
+Web App hammaga ochiq va sizning nomingizdan ishlaydi, shuning uchun nomi `_` bilan tugamagan **har bir** funksiyani begona odam ham
+brauzerdan chaqira oladi. Texnik funksiyalar (`setup`, `deleteWebhook`, `importFromDrive`…) endi `requireOwner_` bilan himoyalangan:
+faqat muharrirdagi ega va loyiha triggerlari ishga tushiradi. Yangi ochiq funksiya qo‘shsangiz, `tests/admin.test.js` ogohlantiradi.
+
+### Bu versiyaga o‘tish (tartib muhim)
+1. `dist/` dagi 4 ta faylni qo‘ying (`AdminPage` — yangi HTML fayl).
+2. `setup` ni ishga tushiring va yangi ruxsatni (email manzilini ko‘rish) tasdiqlang. **Deploydan oldin**: ruxsatsiz bot to‘xtab qoladi.
+3. Deploy → Manage deployments → Edit → **New version**.
+4. `setBotUi` va `installTriggers` ni ishga tushiring, botga `/admin` yozing.
+5. Tizim → **Profillarni yangilash** (eski userlar uchun bir marta).
 
 ## Webhook nazoratchisi (watchdog)
 

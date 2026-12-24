@@ -94,7 +94,7 @@ function handleHistoryCommand_(msg, args) {
   const ticker = parsed.tickers[0];
   if (gateGroup_(msg, [ticker])) return;
   sendMessage_(msg.chat.id, formatHistory_(ticker, lang), { replyTo: msg.message_id });
-  recordStats_([ticker], msg.from.id);
+  recordRequest_([ticker], msg.from, msg.chat);
 }
 
 function formatHistory_(ticker, lang) {

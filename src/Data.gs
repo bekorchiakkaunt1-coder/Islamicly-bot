@@ -33,7 +33,12 @@ function getSheet_(name) {
 }
 
 /** Trigger / editor entry point: always rebuilds the cache from the sheet. */
-function rebuildCache() {
+function rebuildCache(e) {
+  requireOwner_(e);
+  rebuildCache_();
+}
+
+function rebuildCache_() {
   return rebuildIndex_(true).meta;
 }
 
@@ -238,7 +243,7 @@ function replaceStocks_(rows) {
   if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 6).clearContent();
   if (values.length) sh.getRange(2, 1, values.length, 6).setValues(values);
   SpreadsheetApp.flush();
-  return rebuildCache();
+  return rebuildCache_();
 }
 
 /**
@@ -330,8 +335,14 @@ function loadTradable_() {
   return { set, tickers, count: tickers.length, name, date: extractFileDate(name) || csvLatestDate(table) };
 }
 
-/** Imports the Drive file whose id is in CSV_FILE_ID. Run from the editor or via /reload, /update. */
-function importFromDrive() {
+/** Editor entry point of importFromDrive_. */
+function importFromDrive(e) {
+  requireOwner_(e);
+  importFromDrive_();
+}
+
+/** Imports the Drive file whose id is in CSV_FILE_ID (/reload, /update, admin page). */
+function importFromDrive_() {
   const id = cfg_('CSV_FILE_ID');
   if (!id) throw new Error('CSV_FILE_ID Script Properties’da yo‘q');
   const file = DriveApp.getFileById(id.trim());
@@ -376,8 +387,10 @@ function finishImport_(result, txtDate, tradable) {
 /**
  * Free text from the Mini App ("ttd aapl", "#TTD, AAPL#", "apple") -> results, same rules
  * as a private chat: tickers first, a company-name search when none of them is listed.
+ * `initData` is Telegram's signed user data: with a valid signature the request counts for
+ * that user, without one it is still answered (and counted without a user).
  */
-function checkText(text) {
+function checkText(text, initData) {
   const src = String(text || '');
   const parsed = parseTickers(src, 'private');
   if (parsed && parsed.error === 'too_many') return { results: [], error: 'too_many' };
@@ -385,12 +398,12 @@ function checkText(text) {
   if (results.every((r) => r.status === STATUS.NOT_FOUND)) {
     const named = searchByName_(src, 8);
     if (named.length) {
-      recordStats_(named.map((r) => r.ticker));
+      recordRequest_(named.map((r) => r.ticker), verifyInitData_(initData));
       return { results: named, byName: true };
     }
   }
   if (!results.length) return { results: [], error: 'none' };
-  recordStats_(parsed.tickers);
+  recordRequest_(parsed.tickers, verifyInitData_(initData));
   return { results };
 }
 

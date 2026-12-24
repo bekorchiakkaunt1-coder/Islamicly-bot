@@ -1,7 +1,7 @@
 /**
  * Web App entry points.
  *   doPost — Telegram webhook (URL: WEB_APP_URL?key=WEBHOOK_SECRET)
- *   doGet  — Telegram Mini App page
+ *   doGet  — Telegram Mini App page; ?admin=<ticket> from the /admin button: admin page
  */
 
 function doPost(e) {
@@ -21,7 +21,9 @@ function doPost(e) {
   return ok_();
 }
 
-function doGet() {
+function doGet(e) {
+  const ticket = ((e && e.parameter) || {}).admin;
+  if (ticket !== undefined) return adminPage_(ticket);
   return HtmlService.createHtmlOutputFromFile('MiniApp')
     .setTitle('Joiz Tekshiruv')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1')

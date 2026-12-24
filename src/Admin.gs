@@ -1,5 +1,7 @@
 /**
  * Admin-only features (ADMIN_ID):
+ *   /admin              numbers of today + the button of the admin page (AdminApi.gs, AdminPage.html)
+ *   /user <text>        find a user by name, @username or id; /user_123 opens the card
  *   /reload             import the files from CSV_FILE_ID (+ TRADABLE_FILE_ID), rebuild the
  *                       cache, report what changed since the previous list
  *   /health             bot, database files and database status
@@ -11,53 +13,41 @@
  *   /broadcast <text>   send a message (HTML allowed) to all users and groups
  *   /cancel             stop a running broadcast and watch alerts
  *   send a .txt/.csv    replace the database without Drive
+ * All of them work only in the private chat with the bot (names must not reach a group).
  * Admin replies are in Uzbek; what users receive follows their language (I18n.gs).
  */
 
 function handleAdminCommand_(command, args, msg) {
   const chatId = msg.chat.id;
   const replyTo = msg.message_id;
+  const card = command.match(/^user_(\d+)$/); // tappable link in notices and lists
+  if (card) {
+    sendMessage_(chatId, userSearchText_(card[1]), { replyTo });
+    return;
+  }
 
   switch (command) {
+    case 'admin':
+      sendMessage_(chatId, adminSummary_(), { replyTo, keyboard: adminKeyboard_(msg.from.id) });
+      return;
+    case 'user':
+      sendMessage_(chatId, userSearchText_(args), { replyTo });
+      return;
     case 'reload':
     case 'update': {
-      let result;
+      let text;
       try {
-        result = reloadDatabase_();
+        text = command === 'update' ? updateDatabase_(chatId, replyTo) : reloadReport_(reloadDatabase_());
       } catch (err) {
         console.error(err && err.stack ? err.stack : err);
-        sendMessage_(chatId, '❌ Baza yangilanmadi: ' + escapeHtml_(err.message || err), { replyTo });
-        return;
+        text = '❌ Baza yangilanmadi: ' + escapeHtml_(err.message || err);
       }
-      // The change report is for the admin only; /update broadcasts just the summary.
-      sendMessage_(chatId, tx_('uz').DB_UPDATED(result.meta) + formatSources_(result) + formatDiff_(result), { replyTo });
-      if (command === 'update') {
-        if (result.dates && result.dates.mismatch) {
-          sendMessage_(chatId,
-            '⏸ Hammaga xabar yuborilmadi: fayllar sanasi mos emas. Eskirgan faylni yangilang ' +
-            '(ID o‘zgarmaydi, nomidagi sana ham yangilansin) va /update ni qayta yuboring.',
-            { replyTo });
-        } else {
-          startBroadcast_(dbUpdatedTexts_(result.meta), chatId, replyTo);
-        }
-      }
+      sendMessage_(chatId, text, { replyTo });
       return;
     }
-    case 'health': {
-      const meta = indexMeta_();
-      sendMessage_(chatId,
-        '✅ Bot ishlayapti\n' +
-        csvFileStatus_() + '\n' +
-        tradableFileStatus_() + '\n' +
-        webhookStatus_() + '\n' +
-        `📊 Joiz tickerlar: ${meta.halal} · Nojoiz: ${meta.notHalal}\n` +
-        (meta.tradable || meta.notTradable
-          ? `📈 Savdo ro‘yxatida: ${meta.tradable} · Joiz, lekin ro‘yxatda yo‘q (⚠️): ${meta.notTradable}\n`
-          : '') +
-        `📅 Baza: ${databaseDate_(meta)}`,
-        { replyTo });
+    case 'health':
+      sendMessage_(chatId, healthText_(), { replyTo });
       return;
-    }
     case 'stats': {
       const meta = indexMeta_();
       const stats = readStats_();
@@ -80,31 +70,148 @@ function handleAdminCommand_(command, args, msg) {
       sendMessage_(chatId, formatTop_(args), { replyTo });
       return;
     case 'report':
-      dailyReport(); // the 09:00 report, now
+      dailyReport_(); // the 09:00 report, now
       return;
     case 'broadcast':
       if (!args) sendMessage_(chatId, 'Foydalanish: <code>/broadcast matn</code>', { replyTo });
       else startBroadcast_(args, chatId, replyTo);
       return;
-    case 'cancel': {
-      const props = PropertiesService.getScriptProperties();
-      props.deleteProperty('BC_JOB');
-      props.deleteProperty('WATCH_JOB');
+    case 'cancel':
+      cancelQueue_();
       sendMessage_(chatId, '⏹ Yuborish to‘xtatildi (umumiy xabar va kuzatuv xabarlari).', { replyTo });
       return;
-    }
     default:
       sendMessage_(chatId,
-        'Admin buyruqlari:\n/reload /health /stats\n/top kun · kecha · hafta · oy · hammasi\n' +
+        'Admin buyruqlari:\n/admin — admin sahifa: userlar, guruhlar, xabar yuborish\n/user ism, @username yoki ID — foydalanuvchi kartasi\n' +
+        '/reload /health /stats\n/top kun · kecha · hafta · oy · hammasi\n' +
         '/report — kunlik hisobotni hozir yuborish\n/update — yangilash + hammaga xabar\n' +
         '/broadcast matn\n/cancel',
         { replyTo });
   }
 }
 
+/** Admin commands; the ones with a description are shown in the admin's command menu (setBotUi). */
+const ADMIN_COMMANDS_ = Object.freeze([
+  ['admin', '🛠 Admin sahifa'], ['user', 'Foydalanuvchini topish: /user Ali'], ['top', 'Eng ko‘p so‘ralganlar'],
+  ['report', 'Kunlik hisobot'], ['update', 'Bazani yangilash + hammaga xabar'], ['health', 'Bot holati'],
+  ['reload'], ['stats'], ['broadcast'], ['cancel'],
+]);
+
+function isAdminCommand_(command) {
+  return /^user_\d+$/.test(command) || ADMIN_COMMANDS_.some((c) => c[0] === command);
+}
+
+function healthText_() {
+  const meta = indexMeta_();
+  return '✅ Bot ishlayapti\n' +
+    csvFileStatus_() + '\n' +
+    tradableFileStatus_() + '\n' +
+    webhookStatus_() + '\n' +
+    `📊 Joiz tickerlar: ${meta.halal} · Nojoiz: ${meta.notHalal}\n` +
+    (meta.tradable || meta.notTradable
+      ? `📈 Savdo ro‘yxatida: ${meta.tradable} · Joiz, lekin ro‘yxatda yo‘q (⚠️): ${meta.notTradable}\n`
+      : '') +
+    `📅 Baza: ${databaseDate_(meta)}`;
+}
+
+/** The change report is for the admin only; /update broadcasts just the summary. */
+function reloadReport_(result) {
+  return tx_('uz').DB_UPDATED(result.meta) + formatSources_(result) + formatDiff_(result);
+}
+
+/** /update and the admin page: reload, then the notice to everyone. Returns the admin's report. */
+function updateDatabase_(adminChatId, replyTo) {
+  const result = reloadDatabase_();
+  const report = reloadReport_(result);
+  if (result.dates && result.dates.mismatch) {
+    return report + '\n\n⏸ Hammaga xabar yuborilmadi: fayllar sanasi mos emas. Eskirgan faylni yangilang ' +
+      '(ID o‘zgarmaydi, nomidagi sana ham yangilansin) va /update ni qayta yuboring.';
+  }
+  const sent = startBroadcast_(dbUpdatedTexts_(result.meta), adminChatId, replyTo);
+  return report + (sent.ok ? '' : '\n\n⏸ Hammaga xabar yuborilmadi: ' + escapeHtml_(sent.error));
+}
+
+function cancelQueue_() {
+  const props = PropertiesService.getScriptProperties();
+  props.deleteProperty('BC_JOB');
+  props.deleteProperty('WATCH_JOB');
+}
+
+/* ------------------------------ Users (bot side) ------------------------------ */
+
+/** /admin: the numbers of today + the button that opens the admin page. */
+function adminSummary_() {
+  const today = todayIso_();
+  const people = userSummary_(today, today);
+  const d = periodData_('TOP_DAY', today);
+  return '🛠 <b>Admin sahifa</b>\n\n' +
+    `👤 Userlar: ${people.private} (bugun yangi: ${people.freshUsers}) · 👥 Guruhlar: ${people.groups}\n` +
+    `🔥 Bugun faol: ${Object.keys(periodData_('UTOP_DAY', today).c).length} · 🔎 So‘rovlar: ${d.n}\n` +
+    `🚫 Bloklagan: ${people.blocked}\n\n` +
+    'Kimlar foydalanayotganini ko‘rish uchun pastdagi tugmani bosing. Tugma 15 daqiqa ishlaydi, keyin /admin ni qayta yuboring.';
+}
+
+function adminKeyboard_(adminId) {
+  const url = webAppUrl_();
+  return url ? [[{ text: '🛠 Admin sahifani ochish', web_app: { url: `${url}?admin=${newAdminTicket_(adminId)}` } }]] : null;
+}
+
+/** /user <name | @username | id>, /user_123: a card, or a list when several match. */
+function userSearchText_(query) {
+  if (!query) return 'Foydalanish: <code>/user Ali</code>, <code>/user @username</code> yoki <code>/user 123456</code>';
+  const found = findUsers_(query);
+  if (!found.length) return '❌ Topilmadi: ' + escapeHtml_(query);
+  if (found.length === 1) return userCardText_(found[0]);
+  return `🔎 Topildi: ${found.length}\n\n` +
+    found.sort((a, b) => b.last - a.last).slice(0, 15).map((u) => `${userLine_(u)} — /user_${u.id}`).join('\n') +
+    (found.length > 15 ? '\n…' : '');
+}
+
+function userCardText_(u) {
+  const date = (ms) => (ms ? formatDate_(ms) : '—');
+  return userLine_(u) + '\n' +
+    `🆔 <code>${u.id}</code> · 🌐 ${u.lang}${u.premium ? ' · ⭐ Premium' : ''}${u.blocked ? ' · 🚫 botni bloklagan' : ''}\n\n` +
+    `Birinchi kirish: ${date(u.first)}\nOxirgi faollik: ${date(u.last)}\n` +
+    `So‘rovlar: ${u.requests}\nManba: ${escapeHtml_(u.source || 'noma’lum')}\n` +
+    `Oxirgi tickerlar: ${escapeHtml_(u.recent.join(', ') || '—')}\n` +
+    `Kuzatuv: ${escapeHtml_(u.watch.join(', ') || '—')}` +
+    (u.note ? `\n📝 ${escapeHtml_(u.note)}` : '');
+}
+
+/** Personal message from the admin page. The user answers by replying to it (forwardToAdmins_). */
+function sendAdminMessage_(u, text) {
+  const res = sendMessage_(u.id, tx_(u.lang).ADMIN_MESSAGE(escapeHtml_(text)));
+  if (res.ok) return;
+  if (res.error_code === 403) {
+    setStatus_(u.id, 'blocked');
+    throw new Error('Bu odam botni bloklagan, xabar yetib bormadi.');
+  }
+  throw new Error('Xabar yuborilmadi: ' + (res.description || ''));
+}
+
+function isReplyToAdminMessage_(msg) {
+  const to = msg.reply_to_message;
+  return !!(to && to.from && to.from.is_bot && LANGS.some((l) => {
+    const title = tx_(l).ADMIN_MESSAGE('').split('\n')[0];
+    return String(to.text || '').indexOf(title) === 0;
+  }));
+}
+
+function forwardToAdmins_(msg) {
+  const names = chatNames_(msg.chat, msg.from);
+  const head = '↩️ Xabaringizga javob\n' + userLine_({ id: msg.from.id, name: names[1], username: names[0] }) + `\nKarta: /user_${msg.from.id}`;
+  let ok = false;
+  adminIds_().forEach((id) => {
+    sendMessage_(id, head);
+    if (tg_('forwardMessage', { chat_id: id, from_chat_id: msg.chat.id, message_id: msg.message_id }).ok) ok = true;
+  });
+  const T = tx_(langFor_(msg.chat, msg.from));
+  sendMessage_(msg.chat.id, ok ? T.ADMIN_REPLY_SENT : T.TEMP_ERROR, { replyTo: msg.message_id });
+}
+
 /** Drive files when CSV_FILE_ID is set, otherwise just the Stocks sheet. Returns { meta, skipped, diff, ... }. */
 function reloadDatabase_() {
-  return cfg_('CSV_FILE_ID') ? importFromDrive() : { meta: rebuildCache(), skipped: 0, diff: null };
+  return cfg_('CSV_FILE_ID') ? importFromDrive_() : { meta: rebuildCache_(), skipped: 0, diff: null };
 }
 
 /** Dates of the two files, the tradable list and how the two files agree (admin only). */
@@ -239,30 +346,34 @@ function importCsvDocument_(msg) {
 
 /**
  * Two queued jobs, sent from a time trigger (not the webhook) so Telegram isn't kept waiting:
- *   BC_JOB     one message to every chat: { html } or { htmlByLang: { uz, ru } }
+ *   BC_JOB     one message to the chats of a segment: { html } or { htmlByLang: { uz, ru } }, seg
  *   WATCH_JOB  per-user status changes of watched tickers: { changes } (Watch.gs)
  * Progress is kept in the job property; each run sends for ~4.5 min and reschedules
  * itself until both are done.
+ * seg: key of SEGMENTS_ (default: every chat); previewed: the admin page has already sent the
+ * preview. Returns { ok, error }.
  */
-function startBroadcast_(payload, adminChatId, replyTo) {
+function startBroadcast_(payload, adminChatId, replyTo, seg, previewed) {
   const props = PropertiesService.getScriptProperties();
   if (props.getProperty('BC_JOB')) {
     sendMessage_(adminChatId, '⏳ Oldingi yuborish hali tugamagan. To‘xtatish: /cancel', { replyTo });
-    return;
+    return { ok: false, error: 'Oldingi yuborish hali tugamagan.' };
   }
   const byLang = typeof payload === 'object' ? payload : null;
   // Preview to the admin first: catches broken HTML before it goes to everyone.
-  const preview = sendMessage_(adminChatId, byLang ? byLang.uz : payload);
+  const preview = previewed ? { ok: true } : sendMessage_(adminChatId, byLang ? byLang.uz : payload);
   if (!preview.ok) {
     sendMessage_(adminChatId, '❗ Xabar yuborilmadi: ' + escapeHtml_(preview.description || ''), { replyTo });
-    return;
+    return { ok: false, error: 'Telegram matnni qabul qilmadi: ' + (preview.description || '') };
   }
   const job = { admin: adminChatId, offset: 0, sent: 0, failed: 0, blocked: 0 };
+  if (seg && seg !== 'all') job.seg = seg;
   if (byLang) job.htmlByLang = byLang;
   else job.html = payload;
   props.setProperty('BC_JOB', JSON.stringify(job));
   scheduleQueue_();
   sendMessage_(adminChatId, '📤 Yuborish navbatga qo‘yildi (≈1 daqiqada boshlanadi).', { replyTo });
+  return { ok: true };
 }
 
 function scheduleQueue_() {
@@ -270,7 +381,11 @@ function scheduleQueue_() {
   if (!pending) ScriptApp.newTrigger('runBroadcast').timeBased().after(1000).create();
 }
 
-/** Trigger handler for the send queue (the name is kept for triggers already scheduled). */
+/**
+ * Trigger handler for the send queue (the name is kept for triggers already scheduled).
+ * No requireOwner_: a one-time trigger may be gone from the trigger list while it runs, and
+ * an outside call can only start an already queued job a little earlier.
+ */
 function runBroadcast() {
   ScriptApp.getProjectTriggers()
     .filter((t) => t.getHandlerFunction() === 'runBroadcast')
@@ -311,6 +426,7 @@ function runJob_(key, rows, sh, started) {
     for (let i = job.offset; i < end; i++) {
       const r = rows[i];
       if (r[6] === 'blocked') continue;
+      if (job.seg && !inSegment_(userFromRow_(r), job.seg, started)) continue;
       const lang = normalizeLang_(r[7]) || 'uz';
       let text;
       if (watch) {

@@ -15,6 +15,7 @@
  *   SHEET_ID        database spreadsheet id                           (setup() creates one)
  *   BOT_USERNAME    bot username without @                             (setup() fills it)
  *   MENU_BUTTON_TEXT  text of the Mini App button in the chat (default: Open)
+ *   NOTIFY_NEW      "off" = no message to the admin about each new user   (admin page switch)
  *
  * Compliant = JOIZ, Non Compliant = NOJOIZ. A ticker missing from the file is
  * "RO‘YXATDA YO‘Q" — never NOJOIZ. User-facing texts (uz/ru) are in I18n.gs.
@@ -23,7 +24,7 @@
 const BOT_NAME = 'Joiz Tekshiruv';
 const DB_SHEET_NAME = 'Joiz Tekshiruv — baza';
 
-const SHEETS = Object.freeze({ STOCKS: 'Stocks', USERS: 'Users', HISTORY: 'History' });
+const SHEETS = Object.freeze({ STOCKS: 'Stocks', USERS: 'Users', HISTORY: 'History', DAILY: 'Daily' });
 
 const LIMITS = Object.freeze({
   CACHE_TTL: 21600, // 6 h, CacheService maximum
@@ -61,10 +62,12 @@ function botToken_() {
   return token;
 }
 
+function adminIds_() {
+  return String(cfg_('ADMIN_ID', '')).split(/[\s,]+/).filter(Boolean);
+}
+
 function isAdmin_(userId) {
-  return String(cfg_('ADMIN_ID', ''))
-    .split(/[\s,]+/)
-    .indexOf(String(userId)) !== -1;
+  return adminIds_().indexOf(String(userId)) !== -1;
 }
 
 function webAppUrl_() {

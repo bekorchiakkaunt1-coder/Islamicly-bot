@@ -35,6 +35,7 @@ function world(webhook) {
   };
   ctx.sendMessage_ = (id, html) => sent.push([id, html]);
   ctx.newSecret_ = () => 'x';
+  ctx.requireOwner_ = () => {}; // covered in admin.test.js
   return { ctx, calls, sent, props };
 }
 

@@ -153,6 +153,16 @@
       set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
     };
 
+    // Telegram's signed user data. The page runs in Google's inner frame, which does not get the
+    // #tgWebAppData=… part of the address, so it is read through google.script.url.
+    let initData = (tg && tg.initData) || '';
+    try {
+      google.script.url.getLocation((loc) => {
+        const data = new URLSearchParams(String(loc.hash || '').replace(/^#/, '')).get('tgWebAppData');
+        if (data) initData = data;
+      });
+    } catch (e) {}
+
     function detectLang() {
       const saved = store.get('lang', null);
       if (saved === 'uz' || saved === 'ru') return saved;
@@ -248,7 +258,7 @@
           $('go').disabled = false;
           $('results').replaceChildren(el('div', 'error', t('error') + (err && err.message || err)));
         })
-        .checkText(q);
+        .checkText(q, initData);
     }
 
     let timer = null;

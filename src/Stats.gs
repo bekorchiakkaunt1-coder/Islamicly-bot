@@ -71,6 +71,12 @@ function recordStats_(tickers, userId) {
   }
 }
 
+/** One answered request: global counters + the user's own row (Users.gs). */
+function recordRequest_(tickers, from, chat) {
+  recordStats_(tickers, from && from.id);
+  recordUse_(tickers, from, chat);
+}
+
 function readStats_() {
   return JSON.parse(PropertiesService.getScriptProperties().getProperty('STATS') || '{"requests":0,"tickers":0}');
 }
@@ -105,16 +111,20 @@ function overLimit_(userId, kind) {
 /* ---------------------------------- Reports ---------------------------------- */
 
 function sendAdmins_(html) {
-  String(cfg_('ADMIN_ID', ''))
-    .split(/[\s,]+/)
-    .filter(Boolean)
-    .forEach((id) => sendMessage_(id, html));
+  adminIds_().forEach((id) => sendMessage_(id, html));
 }
 
 /** Trigger 09:00 Seoul (installTriggers). */
-function dailyReport() {
+function dailyReport(e) {
+  requireOwner_(e);
+  dailyReport_();
+}
+
+/** Also /report. */
+function dailyReport_() {
   const today = todayIso_();
   const y = previousDay(today);
+  recordDaily_(y);
   const ids = periodIds(y);
   const msgs = [formatPeriodReport_('DAY', ids.day, `📊 Kunlik hisobot — ${isoToDmy_(y)}`)];
   if (Utilities.formatDate(new Date(), REPORT_TZ, 'u') === '1') {
@@ -128,6 +138,42 @@ function dailyReport() {
   const stale = staleNotice_(today);
   if (stale) msgs[0] = stale + '\n\n' + msgs[0];
   msgs.forEach(sendAdmins_);
+}
+
+const DAILY_HEADER_ = Object.freeze(['Date', 'Requests', 'Tickers', 'Active', 'New', 'Users', 'Groups', 'Blocked']);
+
+/** One row per finished day in the "Daily" sheet (chart on the admin page); written once per day. */
+function recordDaily_(day) {
+  try {
+    const ss = openDb_();
+    let sh = ss.getSheetByName(SHEETS.DAILY);
+    if (!sh) {
+      sh = ss.insertSheet(SHEETS.DAILY);
+      sh.getRange('A:A').setNumberFormat('@');
+      sh.getRange(1, 1, 1, DAILY_HEADER_.length).setValues([DAILY_HEADER_.slice()]).setFontWeight('bold');
+      sh.setFrozenRows(1);
+    }
+    if (readDaily_()[day]) return;
+    const d = periodData_('TOP_DAY', day);
+    const people = userSummary_(day, day);
+    sh.getRange(sh.getLastRow() + 1, 1, 1, DAILY_HEADER_.length).setValues([[
+      day, d.n, d.t, Object.keys(periodData_('UTOP_DAY', day).c).length, people.freshUsers, people.private, people.groups, people.blocked,
+    ]]);
+  } catch (err) {
+    console.error('recordDaily_: ' + (err && err.stack ? err.stack : err)); // the report must still go out
+  }
+}
+
+/** { "2026-12-24": { requests, active } } of the last 60 recorded days. */
+function readDaily_() {
+  const out = {};
+  const sh = openDb_().getSheetByName(SHEETS.DAILY);
+  if (!sh || sh.getLastRow() < 2) return out;
+  const first = Math.max(2, sh.getLastRow() - 59);
+  sh.getRange(first, 1, sh.getLastRow() - first + 1, 4).getValues().forEach((r) => {
+    out[String(r[0])] = { requests: Number(r[1]) || 0, active: Number(r[3]) || 0 };
+  });
+  return out;
 }
 
 /** "⚠️ Baza 9 kundan beri yangilanmagan…" or '' (database date from DATABASE_DATE). */
@@ -221,7 +267,7 @@ function formatAllTime_() {
  * [first, last] (Seoul days), watch list totals and display names of private chats.
  */
 function userSummary_(first, last) {
-  const out = { private: 0, groups: 0, fresh: 0, watchers: 0, watched: 0, names: {} };
+  const out = { private: 0, groups: 0, blocked: 0, fresh: 0, freshUsers: 0, watchers: 0, watched: 0, names: {} };
   const sh = getSheet_(SHEETS.USERS);
   if (sh.getLastRow() < 2) return out;
   const cols = Math.min(USER_COL.WATCH, sh.getMaxColumns());
@@ -230,10 +276,13 @@ function userSummary_(first, last) {
     if (r[6] !== 'blocked') {
       if (isPrivate) out.private++;
       else out.groups++;
-    }
+    } else out.blocked++;
     if (r[4] instanceof Date) {
       const seen = Utilities.formatDate(r[4], REPORT_TZ, 'yyyy-MM-dd');
-      if (seen >= first && seen <= last) out.fresh++;
+      if (seen >= first && seen <= last) {
+        out.fresh++;
+        if (isPrivate) out.freshUsers++;
+      }
     }
     const w = splitWatch_(r[8]);
     if (w.length) {
