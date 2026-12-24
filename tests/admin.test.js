@@ -57,7 +57,8 @@ const cases = [
     const fs = require('node:fs');
     const src = fs.readFileSync(require('node:path').join(__dirname, '..', 'dist', 'Code.gs'), 'utf8');
     const open_ = Array.from(src.matchAll(/^function (\w*[A-Za-z0-9])\(/gm), (m) => m[1]).filter((f) => !OWNER_ONLY.includes(f));
-    const service = ['doPost', 'doGet', 'adminApi', 'runBroadcast', 'checkText', 'suggestTickers', 'searchTickers', 'getMeta'];
+    const service = ['doPost', 'doGet', 'adminApi', 'runBroadcast', 
+      'miniLetter', 'checkText', 'suggestNames', 'checkPortfolio', 'getChanges', 'watchList'];
     const parser = fs.readFileSync(require('node:path').join(__dirname, '..', 'src', 'Parser.gs'), 'utf8'); // pure functions
     assert.deepEqual(open_.filter((f) => !service.includes(f) && !parser.includes(`function ${f}(`)), []);
     assert.ok(w);
@@ -403,6 +404,61 @@ const cases = [
     w.sent.length = 0;
     w.ctx.runBroadcast();
     assert.ok(!replies(w.sent).some((m) => m.body.chat_id === '-1005'));
+  }],
+  ['Mini App: watch list only with a valid signature, shared with /mylist', () => {
+    const w = world();
+    const wl = (data, action, t) => { w.reset(); return w.ctx.watchList(data, action, t); };
+    for (const bad of [undefined, '', 'user=%7B%22id%22%3A7%7D&hash=00&auth_date=9999999999', initData(ali, { token: 'OTHER' })]) {
+      assert.deepEqual(Object.assign({}, wl(bad, 'list')), { error: 'auth' });
+      assert.equal(wl(bad, 'add', 'TTD').error, 'auth');
+    }
+    assert.equal(wl(initData(ali), 'add', 'TTD').error, 'start', 'the bot could not write to them');
+    assert.equal(row(w, 7), undefined);
+    w.post(w.pm(ali, '/watch AAPL'));
+    assert.deepEqual([...wl(initData(ali), 'add', 'ttd').items.map((r) => r.ticker)], ['AAPL', 'TTD']);
+    assert.match(replies(w.post(w.pm(ali, '/mylist')))[0].body.text, /AAPL[\s\S]*TTD/);
+    assert.equal(wl(initData(ali), 'add', 'TTD').items.length, 2);
+    assert.equal(wl(initData(ali), 'add', '=1+1').error, 'ticker');
+    assert.equal(wl(initData(ali), 'nope', 'JPM').items.length, 2);
+    assert.deepEqual([...wl(initData(ali), 'remove', 'AAPL').items.map((r) => r.ticker)], ['TTD']);
+    const full = Array.from({ length: 30 }, (_, i) => 'B' + String.fromCharCode(65 + (i % 26)) + String.fromCharCode(65 + Math.floor(i / 26)));
+    row(w, 7)[8] = full.join(',');
+    w.cache.delete('u_7');
+    assert.equal(wl(initData(ali), 'add', 'TTD').error, 'full');
+  }],
+  ['Mini App: letter list, verdict details, portfolio, changes, odd input, limits', () => {
+    const w = world();
+    const f = (name, ...a) => { w.reset(); return w.ctx[name](...a); };
+    assert.deepEqual([...f('miniLetter', 'a').map((r) => r.ticker)].sort(), ['AAPL', 'APLE']);
+    assert.equal(f('miniLetter', 'a').find((r) => r.ticker === 'APLE').untradable, true);
+    for (const bad of ['', 'AB', '1', null, {}, '__proto__']) assert.equal(f('miniLetter', bad).length, 0);
+    assert.equal(f('checkText', 'dow').results[0].variants.length, 2);
+    assert.equal(f('checkText', 'trade desk').byName, true);
+    assert.equal(f('checkText', null).error, 'none');
+    assert.equal(f('checkText', 'A,B,C,D,E,F,G,H,I,J,K').error, 'too_many');
+    assert.equal(f('checkText', 'x '.repeat(5e5)).results.length, 1);
+    w.stocks.data.push(['V', 'Compliant', 'Visa Inc', 'Financial', '', 'Y']);
+    f('rebuildIndex_', true);
+    assert.deepEqual([...f('checkText', 'jpm').alternatives.map((r) => r.ticker)], ['V']);
+    assert.ok(!f('checkText', 'ttd').alternatives);
+
+    assert.equal(f('checkPortfolio', 'ttd jpm qqqq').results.length, 3);
+    w.post(w.pm(ali, 'ttd'));
+    f('checkPortfolio', 'jpm aapl', initData(ali));
+    assert.deepEqual([row(w, 7)[9], row(w, 7)[10]], [2, 'TTD'], 'counted, tickers not kept');
+    assert.equal(f('checkPortfolio', '').error, 'none');
+    const many = Array.from({ length: 51 }, (_, i) => 'B' + String.fromCharCode(65 + (i % 26)) + String.fromCharCode(65 + Math.floor(i / 26)));
+    assert.equal(f('checkPortfolio', many.join(' ')).error, 'too_many');
+    assert.equal(f('checkPortfolio', many.slice(1).join(' ')).results.length, 50);
+
+    assert.deepEqual([f('getChanges').upCount, f('getChanges').downCount], [0, 0]);
+    // The page itself: the data written into it cannot close the script tag.
+    w.props.DATABASE_DATE = '</script><b>';
+    w.reset();
+    assert.ok(!w.ctx.doGet({}).boot.includes('<'));
+    let over = 0;
+    for (let i = 0; i < 700; i++) { try { f('suggestNames', 'x'); } catch (e) { assert.match(e.message, /limit/); over++; } }
+    assert.ok(over > 0 && over <= 200);
   }],
   ['/privacy in both languages', () => {
     const w = world();

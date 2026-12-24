@@ -1,15 +1,17 @@
 #!/bin/bash
 # Botni Apps Script'ga o'rnatadi yoki yangilaydi (Mac, Terminal):
-#   bash install-mac.sh <SCRIPT_ID>
+#   bash install-mac.sh [SCRIPT_ID]
 # SCRIPT_ID — script.google.com/home/projects/<SCRIPT_ID>/edit havolasidagi uzun kod.
+# Berilmasa, skript yonidagi script-id.txt dan o'qiladi (zip ichida tayyor).
+# Node.js bo'lmasa, nodejs.org dan ~/.joiz-bot ga olinadi: parol va o'rnatish oynasi yo'q.
 #
 # Eski kod avval ~/joiz-bot-zaxira ga saqlanadi. Mavjud deploy yangilanadi, yangisi
 # yaratilmaydi: URL va webhook o'zgarmaydi. Bot tokeni kerak emas va so'ralmaydi.
 # (macOS bash 3.2 bilan ishlaydi; CLASP o'zgaruvchisi faqat sinov uchun.)
 set -u
 
-SCRIPT_ID="${1:-}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT_ID="${1:-$(cat "$HERE/script-id.txt" 2>/dev/null | tr -d '[:space:]')}"
 CLASP="${CLASP:-npx --yes @google/clasp@3.4.1}"
 EDITOR_URL="https://script.google.com/home/projects/$SCRIPT_ID/edit"
 
@@ -26,13 +28,31 @@ DIST="$HERE/dist"; [ -d "$DIST" ] || DIST="$HERE/../dist"
 for f in Code.gs MiniApp.html AdminPage.html appsscript.json; do
   [ -s "$DIST/$f" ] || stop "Fayl topilmadi: dist/$f. Zip'ni to'liq oching."
 done
-if ! command -v node >/dev/null 2>&1 || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
-  show "https://nodejs.org/en/download"
-  stop "Node.js 20 yoki yangirog'i kerak. nodejs.org dan LTS (.pkg) ni o'rnating, Terminalni qayta ochib shu buyruqni takrorlang."
-fi
-
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d)" || stop "Vaqtinchalik papka yaratilmadi."
 trap 'rm -rf "$WORK"' EXIT
+
+# --- Node.js -------------------------------------------------------------------
+TOOLS="$HOME/.joiz-bot" # yuklangan Node.js shu yerda qoladi, keyingi safar qayta olinmaydi
+node_ok() { command -v node >/dev/null 2>&1 && command -v npx >/dev/null 2>&1 && [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -ge 20 ]; }
+for d in "$TOOLS"/node-v*/bin; do [ -x "$d/node" ] && PATH="$d:$PATH"; done
+if ! node_ok; then
+  say "Node.js topilmadi, nodejs.org dan olinyapti (≈50 MB, bir marta)"
+  case "$(uname -m)" in arm64|aarch64) ARCH=arm64 ;; *) ARCH=x64 ;; esac
+  URL_BASE="https://nodejs.org/dist/latest-v22.x"
+  MANUAL="nodejs.org dan LTS (.pkg) ni o'rnating, Terminalni qayta ochib shu buyruqni takrorlang."
+  curl -fsSL "$URL_BASE/SHASUMS256.txt" -o "$WORK/sums" || stop "nodejs.org ochilmadi. Internetni tekshiring yoki $MANUAL"
+  LINE="$(grep -E "node-v[0-9.]+-${NODE_OS:-darwin}-$ARCH\.tar\.gz\$" "$WORK/sums" | head -1)"
+  FILE="${LINE##* }"
+  [ -n "$FILE" ] || stop "Shu Mac uchun Node.js topilmadi. $MANUAL"
+  curl -fL --progress-bar "$URL_BASE/$FILE" -o "$WORK/$FILE" || stop "Node.js yuklanmadi. Qayta urinib ko'ring yoki $MANUAL"
+  SUM="$( (shasum -a 256 "$WORK/$FILE" 2>/dev/null || sha256sum "$WORK/$FILE") | cut -d' ' -f1)"
+  [ "$SUM" = "${LINE%% *}" ] || stop "Yuklangan fayl nazorat summasiga mos emas, ishlatilmadi. Qayta urinib ko'ring."
+  { mkdir -p "$TOOLS" && tar -xzf "$WORK/$FILE" -C "$TOOLS"; } || stop "Node.js ochilmadi. $MANUAL"
+  PATH="$TOOLS/${FILE%.tar.gz}/bin:$PATH"
+  hash -r
+  node_ok || stop "Node.js ishga tushmadi. $MANUAL"
+fi
+export PATH
 project() { # $1 — papka: shu Apps Script loyihasiga bog'laydi
   mkdir -p "$1" && printf '{"scriptId":"%s","rootDir":"."}\n' "$SCRIPT_ID" > "$1/.clasp.json"
 }

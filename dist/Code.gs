@@ -1327,30 +1327,7 @@ function finishImport_(result, txtDate, tradable) {
   }
 }
 
-/* ---------- Functions called from the Mini App via google.script.run ---------- */
-
-/**
- * Free text from the Mini App ("ttd aapl", "#TTD, AAPL#", "apple") -> results, same rules
- * as a private chat: tickers first, a company-name search when none of them is listed.
- * `initData` is Telegram's signed user data: with a valid signature the request counts for
- * that user, without one it is still answered (and counted without a user).
- */
-function checkText(text, initData) {
-  const src = String(text || '');
-  const parsed = parseTickers(src, 'private');
-  if (parsed && parsed.error === 'too_many') return { results: [], error: 'too_many' };
-  const results = parsed && parsed.tickers ? lookupTickers_(parsed.tickers) : [];
-  if (results.every((r) => r.status === STATUS.NOT_FOUND)) {
-    const named = searchByName_(src, 8);
-    if (named.length) {
-      recordRequest_(named.map((r) => r.ticker), verifyInitData_(initData));
-      return { results: named, byName: true };
-    }
-  }
-  if (!results.length) return { results: [], error: 'none' };
-  recordRequest_(parsed.tickers, verifyInitData_(initData));
-  return { results };
-}
+/* --------------------------------- Search --------------------------------- */
 
 /**
  * Company-name search over the whole list ("apple", "trade desk", "nvid"):
@@ -1403,21 +1380,8 @@ const WELL_KNOWN_ = Object.freeze((
   'NEE DUK SO AWK CEG VST TTD SNOW DDOG NET ZS PLTR WDAY TEAM HUBS MDB SPGI MCO MSCI BLK CB PGR ' +
   'CL KMB EL MNST HSY GIS MDLZ KHC STZ F GM RIVN TM HMC ON NXPI MCHP HPQ DELL IBM INTC').split(' '));
 
-/** Mini App suggestions: ticker prefix matches, then company-name matches. */
-function suggestTickers(query) {
-  const out = searchTickers(query);
-  if (out.length < 8 && nameQueryLength(query) >= 3) {
-    const seen = {};
-    out.forEach((r) => (seen[r.ticker] = true));
-    searchByName_(query, 8).forEach((r) => {
-      if (!seen[r.ticker] && out.length < 8) out.push({ ticker: r.ticker, status: r.status });
-    });
-  }
-  return out;
-}
-
 /** Prefix suggestions for the search box. */
-function searchTickers(prefix) {
+function searchTickers_(prefix) {
   const p = String(prefix || '').trim().toUpperCase().replace(/[-/]/g, '.');
   if (!/^[A-Z][A-Z.]{0,7}$/.test(p)) return [];
   const map = lettersMap_([p.charAt(0)]);
@@ -1428,9 +1392,148 @@ function searchTickers(prefix) {
     .map((t) => ({ ticker: t, status: resolveEntry_(map[t]).status }));
 }
 
-function getMeta() {
+// ===== MiniApi.gs =====
+
+/**
+ * Server side of the Mini App (MiniApp.html), called through google.script.run.
+ *
+ * Everything here is public: anyone who opens the page can call it with any arguments.
+ * So inputs are cut to size, calls are counted per minute, and the only personal data
+ * (the watch list) is reached through Telegram's signature, never through an id the
+ * page sends. `initData` is that signed data; without it a check is still answered.
+ */
+
+/** Verified user or null; throws "limit" when too many calls were made this minute. */
+function miniUser_(initData) {
+  const from = verifyInitData_(initData);
+  if (from ? overLimit_(from.id, 'mini') : overLimit_('all', 'anon')) throw new Error('limit');
+  return from;
+}
+
+/** What the page shows before any request (written into it by doGet). */
+function miniBoot_() {
   const meta = indexMeta_();
-  return { total: meta.total, halal: meta.halal, notHalal: meta.notHalal, date: databaseDate_(meta) };
+  return {
+    total: meta.total,
+    halal: meta.halal,
+    notHalal: meta.notHalal,
+    date: databaseDate_(meta),
+    version: meta.ver,
+    bot: cfg_('BOT_USERNAME', ''),
+    maxTickers: INPUT.MAX_TICKERS,
+    maxPortfolio: INPUT.MAX_PORTFOLIO,
+    maxWatch: LIMITS.WATCH_MAX,
+  };
+}
+
+/** One resolved entry as the page needs it. */
+function miniItem_(r) {
+  const out = { ticker: r.ticker, status: r.status, company: r.company };
+  if (notTradable_(r)) out.untradable = true;
+  if (r.status === STATUS.CONFLICT) out.variants = r.variants.map((v) => ({ status: v.status, company: v.company }));
+  return out;
+}
+
+/**
+ * All listed tickers starting with one letter. The page asks for a letter when it is first
+ * typed and then answers from memory; the whole list is never sent in one piece.
+ */
+function miniLetter(letter) {
+  miniUser_(null);
+  const l = String(letter || '').toUpperCase();
+  if (!/^[A-Z]$/.test(l)) return [];
+  const map = lettersMap_([l]);
+  return Object.keys(map).map((t) => miniItem_(Object.assign({ ticker: t }, resolveEntry_(map[t]))));
+}
+
+/**
+ * Free text ("ttd aapl", "#TTD, AAPL#", "apple") -> { results, byName?, error? }, same rules as
+ * a private chat: tickers first, a company-name search when none of them is listed. One listed
+ * ticker also gets `since` and, when NOJOIZ, `alternatives` (JOIZ stocks of its sector).
+ */
+function checkText(text, initData) {
+  const from = miniUser_(initData);
+  const src = String(text || '');
+  const parsed = parseTickers(src, 'private');
+  if (parsed && parsed.error === 'too_many') return { results: [], error: 'too_many' };
+  const results = parsed && parsed.tickers ? lookupTickers_(parsed.tickers) : [];
+  if (results.every((r) => r.status === STATUS.NOT_FOUND)) {
+    const named = searchByName_(src, 8);
+    if (named.length) {
+      recordRequest_(named.map((r) => r.ticker), from);
+      return { results: named.map(miniItem_), byName: true };
+    }
+  }
+  if (!results.length) return { results: [], error: 'none' };
+  recordRequest_(parsed.tickers, from);
+  const out = { results: results.map(miniItem_) };
+  if (results.length === 1) {
+    const r = results[0];
+    if (r.status !== STATUS.NOT_FOUND) out.results[0].since = sinceDate_(r);
+    if (r.status === STATUS.NOT_HALAL) out.alternatives = alternativesFor_(r.ticker, 6).map(miniItem_);
+  }
+  return out;
+}
+
+/** Companies whose name matches ("trade desk"): the suggestions the page cannot find itself. */
+function suggestNames(query) {
+  miniUser_(null);
+  return searchByName_(String(query || '').slice(0, 60), 6).map(miniItem_);
+}
+
+/** Up to 50 tickers -> { results } or { error: 'too_many' | 'none' }. */
+function checkPortfolio(text, initData) {
+  const from = miniUser_(initData);
+  const parsed = parseTickers(String(text || ''), 'portfolio');
+  if (!parsed || !parsed.tickers) return { error: parsed && parsed.error === 'too_many' ? 'too_many' : 'none' };
+  // The page promises that the list stays on the phone: the user's row gets the request, not the tickers.
+  recordStats_(parsed.tickers, from && from.id);
+  recordUse_([], from);
+  return { results: lookupTickers_(parsed.tickers).map(miniItem_) };
+}
+
+/** Tickers that became JOIZ / stopped being JOIZ in the current database, at most 100 each. */
+function getChanges() {
+  miniUser_(null);
+  const meta = indexMeta_();
+  const date = databaseDate_(meta);
+  const cache = CacheService.getScriptCache();
+  const key = `mini_changes_${meta.ver}_${date}`;
+  const hit = cache.get(key);
+  if (hit) return JSON.parse(hit);
+  const c = databaseChanges_(date);
+  const named = (list) => lookupTickers_(list.slice(0, 100)).map(miniItem_);
+  const out = { date, up: named(c.up), down: named(c.down), upCount: c.up.length, downCount: c.down.length };
+  cache.put(key, JSON.stringify(out), 1800);
+  return out;
+}
+
+/**
+ * The user's watch list, the same one as /mylist. action: 'list' | 'add' | 'remove'.
+ * Returns { items } or { error: 'auth' | 'start' | 'full' | 'ticker' }:
+ *   auth   no valid Telegram signature      start  the bot was never started (it could not send alerts)
+ */
+function watchList(initData, action, ticker) {
+  const from = miniUser_(initData);
+  if (!from) return { error: 'auth' };
+  const rec = chatRecord_(from.id);
+  if (!rec.row) return { error: 'start' };
+  let list = rec.watch.slice();
+  if (action === 'add' || action === 'remove') {
+    const t = normalizeTicker(String(ticker || '').slice(0, 12));
+    if (!t) return { error: 'ticker' };
+    const has = list.indexOf(t) !== -1;
+    if (action === 'add' && !has) {
+      if (list.length >= LIMITS.WATCH_MAX) return { error: 'full' };
+      list = list.concat([t]);
+    } else if (action === 'remove' && has) {
+      list = list.filter((x) => x !== t);
+    }
+    if (list.length !== rec.watch.length) {
+      setWatch_({ id: from.id, type: 'private', first_name: from.first_name, last_name: from.last_name, username: from.username }, from, list);
+    }
+  }
+  return { items: list.length ? lookupTickers_(list).map(miniItem_) : [] };
 }
 
 // ===== Users.gs =====
@@ -2514,7 +2617,7 @@ function inlineResults_(text) {
   if (exact.some((r) => r.status !== STATUS.NOT_FOUND)) return exact;
 
   const word = text.replace(/^[$#]+/, '');
-  const prefix = /^[A-Za-z][A-Za-z.]{0,5}$/.test(word) ? lookupTickers_(searchTickers(word).map((s) => s.ticker)) : [];
+  const prefix = /^[A-Za-z][A-Za-z.]{0,5}$/.test(word) ? lookupTickers_(searchTickers_(word).map((s) => s.ticker)) : [];
   const named = nameQueryLength(text) >= 3 ? searchByName_(text, 8) : [];
 
   const seen = {};
@@ -2771,14 +2874,16 @@ function periodData_(key, id) {
 
 /* --------------------------------- Rate limit --------------------------------- */
 
+/** Per minute: messages, inline queries (typing sends many), Mini App calls, all unsigned Mini App calls together. */
+const REQUEST_LIMITS_ = Object.freeze({ msg: 20, inline: 60, mini: 60, anon: 600 });
+
 /**
- * Requests of one user in the current minute: 20 messages or 60 inline queries
- * (typing sends many). Returns 0 when allowed, 1 for the first one over the limit
+ * Requests of one user in the current minute (REQUEST_LIMITS_). Returns 0 when allowed, 1 for the first one over the limit
  * (warn once), 2 after that (stay silent). Admins are never limited.
  */
 function overLimit_(userId, kind) {
   if (!userId || isAdmin_(userId)) return 0;
-  const limit = kind === 'inline' ? 60 : 20;
+  const limit = REQUEST_LIMITS_[kind];
   const cache = CacheService.getScriptCache();
   const key = `rl_${kind}_${userId}_${Math.floor(Date.now() / 60000)}`;
   const n = Number(cache.get(key) || 0) + 1;
@@ -3934,7 +4039,10 @@ function doPost(e) {
 function doGet(e) {
   const ticket = ((e && e.parameter) || {}).admin;
   if (ticket !== undefined) return adminPage_(ticket);
-  return HtmlService.createHtmlOutputFromFile('MiniApp')
+  const page = HtmlService.createTemplateFromFile('MiniApp');
+  // Known at once, without a second request; "<" is escaped because it sits inside a <script>.
+  page.boot = JSON.stringify(miniBoot_()).replace(/</g, '\\u003c');
+  return page.evaluate()
     .setTitle('Joiz Tekshiruv')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
@@ -4108,7 +4216,7 @@ function installTriggers(e) {
 /** Quick self-test from the editor: looks up a few tickers from the current cache. */
 function testLookup(e) {
   requireOwner_(e);
-  console.log(JSON.stringify(getMeta()));
+  console.log(JSON.stringify(miniBoot_()));
   console.log(JSON.stringify(checkText('TTD AAPL MSFT XYZ')));
 }
 

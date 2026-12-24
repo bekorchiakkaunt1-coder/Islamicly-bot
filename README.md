@@ -100,14 +100,14 @@ texnik xato — `⚠️ Vaqtinchalik xatolik…` (tafsilot faqat Apps Script Exe
 
 Admin buyruqlari faqat bot bilan **shaxsiy chatda** ishlaydi (guruhda userlar ismi ko‘rinib qolmasin).
 
-Qo‘shimcha: **Mini App** (ticker qidiruv, takliflar, oxirgi qidiruvlar) — xuddi shu qoidalar bilan.
+Qo‘shimcha: **Mini App** — Tekshirish, Portfel, Kuzatuv, O‘zgarishlar (pastda batafsil).
 
 ## Qanday ishlaydi
 
 ```
 Telegram ─webhook─> Apps Script doPost (?key=WEBHOOK_SECRET) ─> parseTickers ─> CacheService ─> sendMessage
 /reload ─> Drive: TXT (CSV_FILE_ID) + CSV (TRADABLE_FILE_ID) ─> Stocks varag‘i ─> CacheService (A, B, C… harflar bo‘yicha)
-Mini App ─> doGet ─> MiniApp.html ─ google.script.run.checkText()
+Mini App ─> doGet ─> MiniApp.html ─ google.script.run ─> MiniApi.gs
 ```
 
 Har bir xabarda faqat kerakli harf bo‘lagi keshdan o‘qiladi (Sheet ham, Drive ham o‘qilmaydi).
@@ -127,6 +127,8 @@ Kesh yo‘qolsa avtomatik qayta quriladi; trigger uni har 4 soatda yangilaydi.
 | `src/Setup.gs` | Bir martalik sozlash funksiyalari |
 | `src/Telegram.gs` | Bot API wrapper |
 | `src/MiniApp.html` | Mini App |
+| `src/MiniApi.gs` | Mini App chaqiradigan ochiq funksiyalar |
+| `tools/onest.css` | Onest shrifti (OFL), build paytida sahifalar ichiga joylanadi |
 
 ## O‘rnatish (Mac)
 
@@ -154,7 +156,7 @@ clasp push
 ```
 **Mavjud botni yangilash (Mac, bitta buyruq):** `bash tools/install-mac.sh SCRIPT_ID`. Skript eski kodni
 `~/joiz-bot-zaxira` ga saqlaydi, yangisini yuklaydi, ruxsat berishingizni kutadi va mavjud deploy’ni yangilaydi (URL o‘zgarmaydi).
-Node.js 20+ va [Apps Script API: On](https://script.google.com/home/usersettings) kerak.
+Node.js bo‘lmasa, skript o‘zi oladi. [Apps Script API: On](https://script.google.com/home/usersettings) kerak.
 
 **Yoki clasp’siz (brauzerda):** `dist/` dagi 4 ta faylni nusxalang — `Code.gs` (hamma kod bitta faylda),
 `MiniApp.html` va `AdminPage.html` (Files → + → HTML, nomlari aynan `MiniApp` va `AdminPage`) hamda `appsscript.json`
@@ -328,6 +330,17 @@ faqat muharrirdagi ega va loyiha triggerlari ishga tushiradi. Yangi ochiq funksi
 - `/update` hammaga shu baza sanasidagi NOJOIZ → JOIZ va JOIZ → NOJOIZ o‘zgarishlarini yuboradi (har biridan 10 tagacha).
   Ma’lumot `History` varag‘idan olinadi, shuning uchun avval `/reload` qilsangiz ham yo‘qolmaydi. **Fayl nomidagi sana har hafta yangi bo‘lishi shart.**
 - Kanal: botni kanalga admin qiling, keyin `/admin` → Tizim → Kanal → `@kanal`. Bitta sana uchun bitta post chiqadi.
+
+## Mini App (24.12.2026)
+
+- **Tekshirish:** hukm sakkiz qirrali yulduz (khatam) muhri bilan chiqadi: JOIZ to‘liq, NOJOIZ ochiq, ro‘yxatda yo‘q uzuq chiziqli.
+  NOJOIZ’da shu sektordagi joizlar ko‘rinadi.
+- **Portfel:** 50 tagacha ticker, joiz ulushi. Ro‘yxat telefonda qoladi, userning qatoriga yozilmaydi.
+- **Kuzatuv:** `/mylist` bilan bitta ro‘yxat. Faqat Telegram imzosi (`initData`) bilan ochiladi; imzo kelmasa botga yo‘naltiradi.
+- **O‘zgarishlar:** joriy baza sanasidagi joiz bo‘lgan va joizlikdan chiqqanlar.
+- **Tezlik:** birinchi harf yozilganda shu harfdagi tickerlar olinadi, hukm telefonning o‘zida chiqadi; server sanani va hisobni qo‘shadi.
+- Ranglar va shrift: `src/MiniApp.html` boshidagi o‘zgaruvchilar (`AdminPage.html` da ham shu ranglar). `src/` ni clasp bilan to‘g‘ridan-to‘g‘ri
+  yuklasangiz shrift bo‘lmaydi (telefon shrifti ishlaydi), shuning uchun `dist/` ni yuklang.
 
 ## Webhook nazoratchisi (watchdog)
 

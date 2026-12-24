@@ -3,292 +3,700 @@
 <head>
   <base target="_top">
   <meta charset="utf-8">
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>/*FONT*/</style>
   <style>
+    /* Colours come from the bot's emblem: green shield, gold crescent. */
     :root {
-      --bg: #f4f6f3; --card: #ffffff; --text: #16211b; --muted: #6b7a70; --line: #e3e8e4;
-      --brand: #2e6b4f; --brand-text: #ffffff;
-      --ok: #1f8a4c; --ok-bg: #e5f5ec; --bad: #c0392b; --bad-bg: #fbe9e7;
-      --warn: #b7791f; --warn-bg: #fdf3e1; --unk: #6b7a70; --unk-bg: #eef1ef;
+      --ground: #f1f6f3; --surface: #ffffff; --press: #e4ede8; --line: #d5e1da;
+      --ink: #10241b; --soft: #4d6358;
+      --accent: #0e6b45; --on-accent: #ffffff;
+      --ok: #0e6b45; --bad: #a32a3f; --gold: #8a6414; --none: #5a6c63;
+      --ok-field: #0e6b45; --bad-field: #97263a;
     }
     @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #111714; --card: #1b231e; --text: #e8efe9; --muted: #93a398; --line: #2a352e;
-        --brand: #3f8f69; --ok-bg: #173826; --bad-bg: #3b1d1a; --warn-bg: #3a2d14; --unk-bg: #242d27;
-        --ok: #5fd08d; --bad: #f08a7e; --warn: #e8b35a; --unk: #a5b3a9;
+      :root:not([data-theme="light"]) {
+        --ground: #0b1f17; --surface: #12291f; --press: #1b382b; --line: #244436;
+        --ink: #e6f1eb; --soft: #9db5a9;
+        --accent: #3fbf86; --on-accent: #06281a;
+        --ok: #3fbf86; --bad: #f07f8e; --gold: #e0b454; --none: #9db5a9;
+        --ok-field: #0f6e48; --bad-field: #8b2436;
       }
     }
+    :root[data-theme="dark"] {
+      --ground: #0b1f17; --surface: #12291f; --press: #1b382b; --line: #244436;
+      --ink: #e6f1eb; --soft: #9db5a9;
+      --accent: #3fbf86; --on-accent: #06281a;
+      --ok: #3fbf86; --bad: #f07f8e; --gold: #e0b454; --none: #9db5a9;
+      --ok-field: #0f6e48; --bad-field: #8b2436;
+    }
+
     * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html { background: var(--ground); }
     body {
-      margin: 0; background: var(--bg); color: var(--text);
-      font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      -webkit-tap-highlight-color: transparent;
+      margin: 0; background: var(--ground); color: var(--ink);
+      font: 400 17px/1.45 Onest, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
     }
-    header { background: var(--brand); color: var(--brand-text); padding: 18px 16px 22px; }
-    header h1 { margin: 0; font-size: 20px; letter-spacing: .2px; }
-    header .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .lang { display: inline-flex; border: 1px solid rgba(255,255,255,.45); border-radius: 999px; overflow: hidden; }
-    .lang button {
-      border: 0; background: transparent; color: var(--brand-text); font-size: 13px; font-weight: 600;
-      padding: 4px 10px; cursor: pointer; opacity: .75;
+    button, input, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; background: none; border: 0; padding: 0; }
+    a { color: var(--accent); }
+    :focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+    p { margin: 0; }
+    h1, h2 { margin: 0; font-weight: 700; letter-spacing: -.01em; }
+    h2 { font-size: 19px; margin: 28px 0 10px; }
+    .soft { color: var(--soft); }
+    .small { font-size: 15px; }
+
+    .page { max-width: 560px; margin: 0 auto; padding: 14px 16px calc(104px + env(safe-area-inset-bottom)); }
+    header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+    header .seal { width: 34px; height: 34px; color: var(--ok); }
+    header h1 { font-size: 18px; line-height: 1.2; }
+    header p { font-size: 14px; line-height: 1.3; }
+    .langs { margin-left: auto; display: flex; border-radius: 12px; background: var(--press); padding: 3px; }
+    .langs button { font-size: 14px; font-weight: 600; min-width: 40px; padding: 7px 8px; border-radius: 9px; color: var(--soft); }
+    .langs button[aria-pressed="true"] { background: var(--surface); color: var(--ink); }
+
+    /* ---- Search ---- */
+    .search { position: relative; }
+    .search input {
+      width: 100%; height: 58px; padding: 0 104px 0 18px; font-size: 19px; font-weight: 600;
+      border: 2px solid var(--line); border-radius: 18px; background: var(--surface); outline: 0;
     }
-    .lang button[aria-pressed="true"] { background: rgba(255,255,255,.22); opacity: 1; }
-    header p { margin: 4px 0 0; font-size: 13px; opacity: .85; }
-    main { padding: 0 16px 32px; max-width: 560px; margin: -12px auto 0; }
-    .card { background: var(--card); border-radius: 16px; padding: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
-    form { display: flex; gap: 8px; }
-    input {
-      flex: 1; min-width: 0; font-size: 17px; padding: 12px 14px; border-radius: 12px;
-      border: 1px solid var(--line); background: var(--bg); color: var(--text); text-transform: uppercase;
+    .search input::placeholder { font-weight: 400; color: var(--soft); opacity: 1; }
+    .search input:focus { border-color: var(--accent); }
+    .search .clear, .search .go { position: absolute; top: 7px; width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center; }
+    .search .clear { right: 54px; color: var(--soft); }
+    .search .go { right: 7px; background: var(--accent); color: var(--on-accent); }
+    .icon { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+    /* ---- The seal: two squares of the khatam star ---- */
+    .seal { display: block; overflow: visible; }
+    .seal .mark { fill: none; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+
+    /* ---- Verdict ---- */
+    .verdict {
+      position: relative; overflow: hidden; margin-top: 14px; border-radius: 28px; padding: 22px 22px 18px;
+      background: var(--surface); isolation: isolate;
     }
-    input::placeholder { text-transform: none; color: var(--muted); }
-    input:focus { outline: 2px solid var(--brand); border-color: transparent; }
-    button.go {
-      border: 0; border-radius: 12px; padding: 0 16px; font-size: 16px; font-weight: 600;
-      background: var(--brand); color: var(--brand-text); cursor: pointer;
+    .verdict.HALAL { background: var(--ok-field); color: #fff; }
+    .verdict.NOT_HALAL { background: var(--bad-field); color: #fff; }
+    .verdict.CONFLICT, .verdict.DOUBTFUL { --tone: var(--gold); }
+    .verdict.NOT_FOUND, .verdict.wait { --tone: var(--none); }
+    .verdict.idle { --tone: var(--accent); }
+    .verdict .big { width: 128px; height: 128px; margin: 0 0 14px -10px; color: var(--tone, inherit); }
+    .verdict.HALAL .big, .verdict.NOT_HALAL .big { color: #fff; }
+    /* The star repeats outwards from the seal, as it does on a tiled wall, and fades before the text starts. */
+    .verdict .wall {
+      position: absolute; z-index: -1; inset: 0; overflow: hidden;
+      -webkit-mask-image: linear-gradient(#000 90px, transparent 178px); mask-image: linear-gradient(#000 90px, transparent 178px);
     }
-    button.go:disabled { opacity: .6; }
-    .hint { font-size: 13px; color: var(--muted); margin: 8px 2px 0; }
-    .suggest { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-    .chip {
-      border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 999px;
-      padding: 5px 11px; font-size: 14px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center;
+    .verdict .rays { position: absolute; left: 12px; top: 22px; width: 128px; height: 128px; overflow: visible; color: var(--tone, inherit); }
+    .verdict .rays rect { fill: none; stroke: currentColor; stroke-width: 1.3; opacity: .3; }
+    .verdict .ticker { font-size: clamp(50px, 17vw, 72px); line-height: .98; font-weight: 800; letter-spacing: -.035em; overflow-wrap: anywhere; }
+    .verdict .word { font-size: 32px; line-height: 1.2; font-weight: 700; letter-spacing: -.015em; margin-top: 6px; }
+    .verdict .company { font-size: 18px; margin-top: 4px; }
+    .verdict .note { font-size: 15.5px; margin-top: 10px; }
+    .verdict:not(.HALAL):not(.NOT_HALAL):not(.idle) .word { color: var(--tone); }
+    .verdict .do { display: flex; gap: 8px; margin-top: 20px; }
+    .verdict .do > * {
+      flex: 1; min-height: 50px; padding: 8px 12px; border-radius: 15px; font-weight: 600; font-size: 16px; text-align: center;
+      display: flex; align-items: center; justify-content: center; gap: 8px; color: inherit; text-decoration: none; background: var(--press);
     }
-    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 22px 4px 8px; }
-    .results { display: grid; gap: 8px; }
-    .row {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      background: var(--card); border-radius: 14px; padding: 13px 14px; border-left: 4px solid var(--c);
+    .verdict.HALAL .do > *, .verdict.NOT_HALAL .do > * { background: rgba(255, 255, 255, .14); }
+    .verdict .do > *:active { opacity: .7; }
+    .verdict .do [aria-pressed="true"] .icon { fill: currentColor; }
+
+    /* One moment of motion: the two squares turn into the star when the answer lands. */
+    @media (prefers-reduced-motion: no-preference) {
+      .verdict.fresh .b { animation: turn .55s cubic-bezier(.2, .9, .25, 1) both; transform-origin: 50px 50px; }
+      .verdict.fresh .mark { stroke-dasharray: 90; animation: draw .3s .32s ease-out both; }
+      .verdict.wait .b { animation: turn 1.1s ease-in-out infinite alternate; transform-origin: 50px 50px; }
+      @keyframes turn { from { transform: rotate(0deg); } }
+      @keyframes draw { from { stroke-dashoffset: 90; } to { stroke-dashoffset: 0; } }
     }
-    .row .t { font-weight: 700; font-size: 17px; font-variant-numeric: tabular-nums; }
-    .row .co { display: block; font-weight: 400; font-size: 13px; color: var(--muted); margin-top: 2px; }
-    .row .vars { display: block; font-size: 13px; margin-top: 4px; }
-    .badge { background: var(--cb); color: var(--c); border-radius: 999px; padding: 4px 10px; font-size: 14px; font-weight: 600; white-space: nowrap; }
-    .HALAL { --c: var(--ok); --cb: var(--ok-bg); }
-    .NOT_HALAL { --c: var(--bad); --cb: var(--bad-bg); }
-    .DOUBTFUL { --c: var(--warn); --cb: var(--warn-bg); }
-    .NOT_FOUND { --c: var(--unk); --cb: var(--unk-bg); }
-    .CONFLICT { --c: var(--warn); --cb: var(--warn-bg); }
-    .dot.HALAL, .dot.NOT_HALAL, .dot.DOUBTFUL, .dot.NOT_FOUND, .dot.CONFLICT { background: var(--c); }
-    .note { font-size: 13px; color: var(--muted); padding: 12px 4px 0; }
-    .note a { color: var(--brand); }
-    .empty { color: var(--muted); font-size: 14px; padding: 8px 4px; }
-    .row .tw { display: block; font-size: 13px; font-weight: 600; color: var(--warn); margin-top: 3px; }
-    .error { color: var(--bad); font-size: 14px; padding: 8px 4px; }
+
+    .warn { display: flex; gap: 12px; margin-top: 12px; padding: 0 6px; font-size: 15.5px; }
+    .warn .icon { flex: none; color: var(--gold); margin-top: 1px; }
+
+    /* ---- Lists ---- */
+    .list { background: var(--surface); border-radius: 20px; overflow: hidden; }
+    .item { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 9px 14px; text-align: left; }
+    .item + .item { border-top: 1px solid var(--line); }
+    button.item:active, .item button:active { background: var(--press); }
+    .item .seal { flex: none; width: 30px; height: 30px; }
+    .item .main { flex: 1; min-width: 0; }
+    .item b { display: block; font-weight: 700; letter-spacing: -.01em; line-height: 1.25; }
+    .item b .icon { width: 17px; height: 17px; margin: 0 0 -2px 6px; color: var(--gold); stroke-width: 2.4; }
+    .item .name { display: block; font-size: 15px; line-height: 1.3; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .item .state { flex: none; max-width: 42%; text-align: right; font-size: 15px; font-weight: 600; line-height: 1.2; }
+    .HALAL > .seal, .state.HALAL { color: var(--ok); }
+    .NOT_HALAL > .seal, .state.NOT_HALAL { color: var(--bad); }
+    .CONFLICT > .seal, .DOUBTFUL > .seal, .state.CONFLICT, .state.DOUBTFUL { color: var(--gold); }
+    .NOT_FOUND > .seal, .state.NOT_FOUND { color: var(--none); }
+    .after { margin-top: 10px; padding: 0 6px; }
+    .item .off { flex: none; width: 44px; height: 44px; margin-right: -8px; border-radius: 13px; display: grid; place-items: center; color: var(--soft); }
+    .recent { display: flex; flex-wrap: wrap; gap: 8px; }
+    .recent button {
+      display: flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 14px 0 10px; border-radius: 14px; background: var(--surface);
+      font-weight: 600;
+    }
+    .recent .seal { width: 20px; height: 20px; }
+
+    /* ---- Portfolio ---- */
+    textarea {
+      width: 100%; min-height: 118px; padding: 14px 18px; border: 2px solid var(--line); border-radius: 18px; background: var(--surface);
+      font-size: 18px; font-weight: 500; resize: vertical; outline: 0; text-transform: uppercase;
+    }
+    textarea::placeholder { text-transform: none; font-weight: 400; color: var(--soft); opacity: 1; }
+    textarea:focus { border-color: var(--accent); }
+    .button {
+      display: flex; align-items: center; justify-content: center; width: 100%; min-height: 54px; margin-top: 10px; padding: 10px 18px;
+      border-radius: 17px; background: var(--accent); color: var(--on-accent); font-weight: 700; text-decoration: none; text-align: center;
+    }
+    .button:active { opacity: .8; }
+    .button:disabled { opacity: .5; }
+    .share { margin-top: 24px; }
+    .share strong { font-size: 58px; font-weight: 800; line-height: 1; letter-spacing: -.04em; }
+    .share span { font-size: 17px; margin-left: 8px; }
+    .split { display: flex; gap: 3px; height: 16px; margin: 14px 0 10px; }
+    .split i { border-radius: 4px; min-width: 6px; }
+    .split i:first-child { border-radius: 8px 4px 4px 8px; } .split i:last-child { border-radius: 4px 8px 8px 4px; } .split i:only-child { border-radius: 8px; }
+    .split .HALAL { background: var(--ok); } .split .NOT_HALAL { background: var(--bad); } .split .other { background: var(--none); }
+    .key { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 15px; }
+    .key span { display: flex; align-items: center; gap: 6px; }
+    .key .seal { width: 18px; height: 18px; }
+
+    .empty { padding: 26px 6px; }
+    .empty .seal { width: 76px; height: 76px; color: var(--none); margin: 0 0 14px -5px; }
+    .empty b { display: block; font-size: 20px; letter-spacing: -.01em; margin-bottom: 4px; }
+
+    /* ---- Navigation ---- */
+    nav {
+      position: fixed; z-index: 2; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--line);
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    nav div { display: flex; max-width: 560px; margin: 0 auto; }
+    nav button { flex: 1; min-width: 0; padding: 10px 2px 9px; font-size: 13px; font-weight: 600; color: var(--soft); }
+    nav button .icon { display: block; margin: 0 auto 3px; width: 25px; height: 25px; }
+    nav button[aria-current="page"] { color: var(--accent); }
+    nav button:focus-visible { outline-offset: -4px; }
+    .toast {
+      position: fixed; z-index: 3; left: 16px; right: 16px; bottom: calc(84px + env(safe-area-inset-bottom)); max-width: 528px; margin: 0 auto;
+      padding: 14px 18px; border-radius: 16px; background: var(--ink); color: var(--ground); font-size: 16px; font-weight: 500;
+    }
+    .toast a { color: inherit; font-weight: 700; }
   </style>
 </head>
 <body>
-  <header>
-    <div class="top">
-      <h1>🕌 Joiz Tekshiruv</h1>
-      <div class="lang" role="group" aria-label="Til / Язык">
-        <button type="button" data-lang="uz">UZ</button>
-        <button type="button" data-lang="ru">RU</button>
+  <div class="page">
+    <header>
+      <span id="brand"></span>
+      <div><h1>Joiz Tekshiruv</h1><p class="soft" id="base"></p></div>
+      <div class="langs" role="group" aria-label="Til / Язык">
+        <button type="button" data-lang="uz">UZ</button><button type="button" data-lang="ru">RU</button>
       </div>
-    </div>
-    <p id="meta">…</p>
-  </header>
-
-  <main>
-    <div class="card">
-      <form id="form" autocomplete="off">
-        <input id="q" placeholder="TTD, AAPL, Apple" autocapitalize="characters" spellcheck="false" enterkeyhint="search">
-        <button class="go" id="go" type="submit" data-t="go"></button>
-      </form>
-      <p class="hint" data-t="hint"></p>
-      <div class="suggest" id="suggest"></div>
-    </div>
-
-    <h2 id="resTitle" hidden data-t="result"></h2>
-    <div class="results" id="results"></div>
-
-    <h2 id="recentTitle" hidden data-t="recent"></h2>
-    <div class="suggest" id="recent"></div>
-
-    <p class="note"><span data-t="source"></span>
-      <a href="https://islamicly.com" target="_blank" rel="noopener">islamicly.com</a><span data-t="source2"></span>
-    </p>
-  </main>
+    </header>
+    <main id="view"></main>
+  </div>
+  <nav><div id="tabs"></div></nav>
+  <div class="toast" id="toast" role="status" hidden></div>
 
   <script>
-    const I18N = {
+    const BOOT = <?!= boot ?>;
+
+    const TEXT = {
       uz: {
-        go: 'Tekshirish',
-        hint: 'Ticker yoki kompaniya nomini yozing. Bir nechta tickerni vergul bilan (10 tagacha).',
-        result: 'Natija', byName: 'Nom bo‘yicha topildi', recent: 'Oxirgi qidiruvlar',
-        source: 'ℹ️ Ma’lumot manbasi: Islamicly. Muhim qaror oldidan ', source2: '’da tekshirib oling.',
-        date: 'Baza yangilangan sana', loading: 'Yuklanmoqda…', empty: 'Ro‘yxat hali yuklanmagan',
-        tooMany: '⚠️ Bir so‘rovda ko‘pi bilan 10 ta ticker yozing.',
-        none: '❌ Topilmadi. Masalan: TTD, AAPL yoki Apple',
-        notFound: 'Ro‘yxatda yo‘q ticker nojoiz degani emas — islamicly.com’da alohida tekshiring.',
-        tradeShort: '⚠️ Savdo ro‘yxatida yo‘q',
-        trade: '⚠️ Islamicly bo‘yicha joiz, lekin savdo qilinadigan aksiyalar ro‘yxatiga kirmagan (Yahoo tekshiruvidan o‘tmagan). ' +
-          'Likvidlik yoki savdo imkoniyati cheklangan bo‘lishi mumkin. Sotib olishdan oldin o‘zingiz tekshiring.',
-        error: 'Xatolik: ',
-        status: { HALAL: '✅ JOIZ', NOT_HALAL: '❌ NOJOIZ', DOUBTFUL: '⚠️ SHUBHALI', NOT_FOUND: '⚠️ RO‘YXATDA YO‘Q', CONFLICT: '⚠️ 2 XIL KOMPANIYA' },
+        base: (d) => `Baza ${d}`, noBase: 'Baza hali yuklanmagan',
+        tabs: ['Tekshirish', 'Portfel', 'Kuzatuv', 'O‘zgarishlar'],
+        ask: 'Ticker yoki kompaniya', go: 'Tekshirish', clear: 'Tozalash',
+        idle: 'Aksiya joizmi?', idleHint: (n) => `Ticker yoki kompaniya nomini yozing: TTD, Apple. Bir nechtasini vergul bilan, ${n} tagacha.`,
+        recent: 'Oxirgi tekshirganlaringiz', wait: 'Tekshirilmoqda', byName: 'Nomi mos kompaniyalar', results: 'Natija',
+        status: { HALAL: 'Joiz', NOT_HALAL: 'Nojoiz', DOUBTFUL: 'Shubhali', NOT_FOUND: 'Ro‘yxatda yo‘q', CONFLICT: 'Ikki xil kompaniya' },
+        since: (d) => `${d} dan beri`,
+        notFound: 'Bu nojoiz degani emas. Aksiyani islamicly.com’da alohida tekshiring.',
+        conflict: 'Bu ticker ikki kompaniyada uchraydi. Keraklisini nomidan aniqlang.',
+        trade: 'Joiz, lekin savdo qilinadigan aksiyalar ro‘yxatida yo‘q. Sotib olishdan oldin likvidligini o‘zingiz tekshiring.',
+        tradeMany: 'Belgi qo‘yilganlar joiz, lekin savdo ro‘yxatida yo‘q. Likvidligini o‘zingiz tekshiring.',
+        watch: 'Kuzatish', watching: 'Kuzatuvda', share: 'Ulashish', alt: 'Shu sektordagi joizlar', altNote: 'Faqat sektori bir xil. Sotib olish tavsiyasi emas.',
+        none: 'Topilmadi', noneHint: 'Yozilishini tekshiring. Masalan: TTD, AAPL yoki Apple.',
+        tooMany: (n) => `Bir so‘rovda ${n} tagacha ticker`, tooManyHint: 'Ko‘proq bo‘lsa, Portfel bo‘limida tekshiring.', toPortfolio: 'Portfelga o‘tkazish',
+        source: 'Manba: Islamicly. Muhim qarordan oldin islamicly.com’da tekshiring.',
+        pfAsk: 'Portfelingizdagi tickerlar: TTD, AAPL, MSFT', pfGo: 'Portfelni tekshirish', pfHint: (n) => `${n} tagacha ticker. Ro‘yxat faqat shu telefonda qoladi.`,
+        pfShare: 'joiz, soni bo‘yicha', pfMany: (n) => `${n} tadan ko‘p ticker yozilgan. Bir qismini olib tashlang.`, pfNone: 'Ticker topilmadi. Masalan: TTD, AAPL, MSFT.',
+        wlEmpty: 'Hali kuzatuv yo‘q', wlEmptyHint: 'Aksiyani tekshirib, “Kuzatish”ni bosing. Statusi o‘zgarsa, bot sizga yozadi.', wlHint: 'Status o‘zgarsa, bot sizga xabar yuboradi.',
+        wlCount: (n, m) => `${m} tadan ${n} tasi band`, wlRemove: (t) => `${t} ni kuzatuvdan olish`, added: (t) => `${t} kuzatuvga qo‘shildi`, removed: (t) => `${t} kuzatuvdan olindi`,
+        full: (m) => `Kuzatuvda joy qolmadi (${m} ta). Avval bittasini olib tashlang.`,
+        auth: 'Kuzatuv botda ochiladi', authHint: 'Telegram bu oynada kimligingizni bildirmadi. Botda /mylist yozing, ro‘yxat o‘sha yerda.', openBot: 'Botni ochish',
+        start: 'Avval botni ishga tushiring', startHint: 'Bot sizga xabar yuborishi uchun chatida Start bosilgan bo‘lishi kerak.',
+        chUp: (n) => `Joiz bo‘ldi: ${n}`, chDown: (n) => `Joizlikdan chiqdi: ${n}`, chTitle: (d) => `${d} dagi yangilanish`, chNone: 'O‘zgarish yo‘q', chNoneHint: (d) => `${d} dagi bazada hech bir aksiya joizdan nojoizga yoki aksincha o‘tmagan.`,
+        chMore: (n) => `Yana ${n} ta`, limit: 'Juda ko‘p so‘rov. Bir daqiqadan keyin urinib ko‘ring.', offline: 'Javob kelmadi. Internetni tekshirib, qayta urinib ko‘ring.', retry: 'Qayta urinish',
       },
       ru: {
-        go: 'Проверить',
-        hint: 'Напишите тикер или название компании. Несколько тикеров — через запятую (до 10).',
-        result: 'Результат', byName: 'Найдено по названию', recent: 'Недавние запросы',
-        source: 'ℹ️ Источник данных: Islamicly. Перед важным решением проверьте на ', source2: '.',
-        date: 'База обновлена', loading: 'Загрузка…', empty: 'Список ещё не загружен',
-        tooMany: '⚠️ Не больше 10 тикеров за один запрос.',
-        none: '❌ Ничего не найдено. Например: TTD, AAPL или Apple',
-        notFound: 'Отсутствие в списке не значит «не халяль» — проверьте отдельно на islamicly.com.',
-        tradeShort: '⚠️ Нет в списке торгуемых',
-        trade: '⚠️ По Islamicly — халяль, но акция не входит в список торгуемых (не прошла проверку Yahoo). ' +
-          'Ликвидность или возможность торговли могут быть ограничены. Проверьте сами перед покупкой.',
-        error: 'Ошибка: ',
-        status: { HALAL: '✅ ХАЛЯЛЬ', NOT_HALAL: '❌ НЕ ХАЛЯЛЬ', DOUBTFUL: '⚠️ СОМНИТЕЛЬНО', NOT_FOUND: '⚠️ НЕТ В СПИСКЕ', CONFLICT: '⚠️ 2 РАЗНЫЕ КОМПАНИИ' },
+        base: (d) => `База ${d}`, noBase: 'База ещё не загружена',
+        tabs: ['Проверка', 'Портфель', 'Слежение', 'Изменения'],
+        ask: 'Тикер или компания', go: 'Проверить', clear: 'Очистить',
+        idle: 'Акция халяль?', idleHint: (n) => `Напишите тикер или название компании: TTD, Apple. Несколько через запятую, до ${n}.`,
+        recent: 'Вы недавно проверяли', wait: 'Проверяем', byName: 'Компании с похожим названием', results: 'Результат',
+        status: { HALAL: 'Халяль', NOT_HALAL: 'Не халяль', DOUBTFUL: 'Сомнительно', NOT_FOUND: 'Нет в списке', CONFLICT: 'Две разные компании' },
+        since: (d) => `С ${d}`,
+        notFound: 'Это не значит, что акция не халяль. Проверьте её отдельно на islamicly.com.',
+        conflict: 'Этот тикер есть у двух компаний. Определите нужную по названию.',
+        trade: 'Халяль, но нет в списке торгуемых акций. Перед покупкой сами проверьте ликвидность.',
+        tradeMany: 'Отмеченные акции халяль, но их нет в списке торгуемых. Сами проверьте ликвидность.',
+        watch: 'Следить', watching: 'Слежу', share: 'Поделиться', alt: 'Халяль из этого сектора', altNote: 'Совпадает только сектор. Это не рекомендация к покупке.',
+        none: 'Ничего не найдено', noneHint: 'Проверьте написание. Например: TTD, AAPL или Apple.',
+        tooMany: (n) => `До ${n} тикеров за раз`, tooManyHint: 'Если больше, проверьте в разделе «Портфель».', toPortfolio: 'Перенести в портфель',
+        source: 'Источник: Islamicly. Перед важным решением проверьте на islamicly.com.',
+        pfAsk: 'Тикеры вашего портфеля: TTD, AAPL, MSFT', pfGo: 'Проверить портфель', pfHint: (n) => `До ${n} тикеров. Список хранится только на этом телефоне.`,
+        pfShare: 'халяль, по количеству', pfMany: (n) => `Больше ${n} тикеров. Уберите часть.`, pfNone: 'Тикеры не найдены. Например: TTD, AAPL, MSFT.',
+        wlEmpty: 'Вы пока ни за чем не следите', wlEmptyHint: 'Проверьте акцию и нажмите «Следить». Если статус изменится, бот напишет вам.', wlHint: 'Если статус изменится, бот пришлёт сообщение.',
+        wlCount: (n, m) => `Занято ${n} из ${m}`, wlRemove: (t) => `Не следить за ${t}`, added: (t) => `${t} добавлен`, removed: (t) => `${t} убран`,
+        full: (m) => `Список заполнен (${m}). Сначала уберите один тикер.`,
+        auth: 'Список откроется в боте', authHint: 'Telegram не сообщил этому окну, кто вы. Напишите боту /mylist, список там.', openBot: 'Открыть бота',
+        start: 'Сначала запустите бота', startHint: 'Чтобы бот мог писать вам, нажмите Start в его чате.',
+        chUp: (n) => `Стали халяль: ${n}`, chDown: (n) => `Перестали быть халяль: ${n}`, chTitle: (d) => `Обновление ${d}`, chNone: 'Изменений нет', chNoneHint: (d) => `В базе от ${d} ни одна акция не поменяла статус.`,
+        chMore: (n) => `И ещё ${n}`, limit: 'Слишком много запросов. Попробуйте через минуту.', offline: 'Ответ не пришёл. Проверьте интернет и попробуйте снова.', retry: 'Повторить',
       },
     };
-    const $ = (id) => document.getElementById(id);
-    const tg = window.Telegram && window.Telegram.WebApp;
-    if (tg) { try { tg.ready(); tg.expand(); } catch (e) {} }
 
-    const store = {
+    /* ------------------------------- Small tools ------------------------------- */
+
+    const $ = (id) => document.getElementById(id);
+    const store = { // may be blocked inside Telegram: then things last until the page closes
       get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
       set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
     };
-
-    // Telegram's signed user data. The page runs in Google's inner frame, which does not get the
-    // #tgWebAppData=… part of the address, so it is read through google.script.url.
-    let initData = (tg && tg.initData) || '';
-    try {
-      google.script.url.getLocation((loc) => {
-        const data = new URLSearchParams(String(loc.hash || '').replace(/^#/, '')).get('tgWebAppData');
-        if (data) initData = data;
-      });
-    } catch (e) {}
-
-    function detectLang() {
-      const saved = store.get('lang', null);
-      if (saved === 'uz' || saved === 'ru') return saved;
-      const code = tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code;
-      return /^(ru|uk|be|kk)/i.test(code || navigator.language || '') ? 'ru' : 'uz';
-    }
-    let lang = detectLang();
-    let meta = null;
-    let last = null; // last results, re-rendered when the language changes
-    const t = (k) => I18N[lang][k];
-
-    function applyLang() {
-      document.documentElement.lang = lang;
-      document.querySelectorAll('[data-t]').forEach((n) => { n.textContent = t(n.getAttribute('data-t')); });
-      document.querySelectorAll('.lang button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
-      renderMeta();
-      if (last) renderResults(last, true);
-    }
-    document.querySelectorAll('.lang button').forEach((b) => b.addEventListener('click', () => {
-      lang = b.dataset.lang;
-      store.set('lang', lang);
-      applyLang();
-    }));
-
-    function el(tag, cls, text) {
+    function h(tag, props, ...kids) {
       const n = document.createElement(tag);
-      if (cls) n.className = cls;
-      if (text !== undefined) n.textContent = text;
+      Object.entries(props || {}).forEach(([k, v]) => {
+        if (v === undefined || v === null || v === false) return;
+        if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+        else if (k === 'text') n.textContent = v;
+        else if (k === 'value') n.value = v;
+        else if (k === 'grow') n.style.flexGrow = v;
+        else n.setAttribute(k, v === true ? '' : v);
+      });
+      kids.flat().forEach((c) => { if (c !== null && c !== undefined && c !== false) n.append(c); });
       return n;
     }
-
-    function chip(r, onClick) {
-      const c = el('button', 'chip');
-      c.type = 'button';
-      if (r.status) c.appendChild(el('span', 'dot ' + r.status));
-      c.appendChild(document.createTextNode(r.ticker));
-      c.onclick = onClick;
-      return c;
+    function svg(cls, viewBox, body) { // `body` is always one of the constants below
+      const t = document.createElement('template');
+      t.innerHTML = `<svg class="${cls}" viewBox="${viewBox}" aria-hidden="true">${body}</svg>`;
+      return t.content.firstChild;
     }
+    const ICONS = {
+      search: '<circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/>',
+      pie: '<path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M16 3.9A9 9 0 0 1 20.1 8H16z"/>',
+      bell: '<path d="M6 16V10.5a6 6 0 0 1 12 0V16l1.5 2h-15z"/><path d="M10 21h4"/>',
+      swap: '<path d="M7 20V5M3.5 8.5 7 5l3.5 3.5M17 4v15M13.5 15.5 17 19l3.5-3.5"/>',
+      close: '<path d="m6 6 12 12M18 6 6 18"/>',
+      send: '<path d="M12 15V4M8 7.5 12 3.5l4 4M5 12v7h14v-7"/>',
+      warn: '<path d="M12 4 3 20h18z"/><path d="M12 10.5v4M12 17.4v.1"/>',
+    };
+    const icon = (name) => svg('icon', '0 0 24 24', ICONS[name]);
 
-    function renderResults(data, quiet) {
-      last = data;
-      const box = $('results');
-      box.replaceChildren();
-      $('resTitle').hidden = false;
-      $('resTitle').textContent = data.byName ? t('byName') : t('result');
-      if (data.error === 'too_many') { box.appendChild(el('div', 'error', t('tooMany'))); return; }
-      if (!data.results.length) { box.appendChild(el('div', 'error', t('none'))); return; }
-      const S = t('status');
-      data.results.forEach((r) => {
-        const row = el('div', 'row ' + r.status);
-        const info = el('span', 't', r.ticker);
-        if (r.status === 'CONFLICT') {
-          r.variants.forEach((v) => info.appendChild(el('span', 'vars', S[v.status] + ' — ' + v.company)));
-        } else if (r.company) {
-          info.appendChild(el('span', 'co', r.company));
-        }
-        if (r.status === 'HALAL' && r.tradable === false) info.appendChild(el('span', 'tw', t('tradeShort')));
-        row.appendChild(info);
-        row.appendChild(el('span', 'badge', S[r.status]));
-        box.appendChild(row);
+    /**
+     * The khatam: two squares, the second turned by 45 degrees. JOIZ is the closed, filled star;
+     * NOJOIZ is only its open outline, stopped before it closes; unlisted is dashed.
+     */
+    const SEALS = (() => {
+      const sq = (cls, style, deg) => `<g class="${cls}"><rect x="21" y="21" width="58" height="58" rx="3" ${style}${deg ? ` transform="rotate(${deg} 50 50)"` : ''}/></g>`;
+      const fill = 'fill="currentColor"';
+      const line = 'fill="none" stroke="currentColor" stroke-width="5"';
+      const dash = line + ' stroke-dasharray="9 8"';
+      const cut = (d) => `<path class="mark" stroke="var(--cut, var(--surface))" d="${d}"/>`;
+      const ink = (d) => `<path class="mark" stroke="currentColor" d="${d}"/>`;
+      return {
+        HALAL: sq('a', fill) + sq('b', fill, 45) + cut('m35 51 11 11 20-23'),
+        NOT_HALAL: sq('a', line) + sq('b', line, 24) + ink('m39 39 22 22M61 39 39 61'),
+        CONFLICT: sq('a', fill) + sq('b', line, 45) + cut('M50 37v15M50 63v.1'),
+        NOT_FOUND: sq('a', dash) + sq('b', dash, 45) + ink('M42 43a8 8 0 1 1 11 8c-2 1-3 2-3 5M50 65v.1'),
+        plain: sq('a', line) + sq('b', line, 45),
+      };
+    })();
+    const seal = (status, cls) => svg('seal ' + (cls || ''), '0 0 100 100', SEALS[status] || SEALS[status === 'DOUBTFUL' ? 'CONFLICT' : 'plain']);
+    const rays = () => h('div', { class: 'wall' }, svg('rays', '0 0 100 100', [86, 126, 178, 244, 326].map((s) =>
+      [0, 45].map((d) => `<rect x="${50 - s / 2}" y="${50 - s / 2}" width="${s}" height="${s}" rx="4" transform="rotate(${d} 50 50)"/>`).join('')).join('')));
+
+    /** The only place that talks to the server. */
+    function call(name, ...args) {
+      return new Promise((resolve, reject) => {
+        google.script.run
+          .withSuccessHandler(resolve)
+          .withFailureHandler((e) => reject(new Error(/limit/.test((e && e.message) || '') ? 'limit' : 'offline')))[name](...args);
       });
-      if (data.results.some((r) => r.status === 'NOT_FOUND')) box.appendChild(el('div', 'empty', t('notFound')));
-      if (data.results.some((r) => r.status === 'HALAL' && r.tradable === false)) box.appendChild(el('div', 'empty', t('trade')));
-      if (quiet) return;
-      const recent = data.results.map((r) => ({ ticker: r.ticker, status: r.status }))
-        .concat(store.get('recent', []).filter((x) => !data.results.some((r) => r.ticker === x.ticker)))
-        .slice(0, 12);
-      store.set('recent', recent);
-      renderRecent();
-      if (tg && tg.HapticFeedback) { try { tg.HapticFeedback.notificationOccurred('success'); } catch (e) {} }
     }
 
-    function renderRecent() {
-      const list = store.get('recent', []);
-      $('recentTitle').hidden = !list.length;
-      $('recent').replaceChildren(...list.map((r) => chip(r, () => check(r.ticker))));
+    /* ------------------------------- State ------------------------------- */
+
+    let initData = '';
+    let lang = store.get('lang', null);
+    let tab = 0;
+    let T = TEXT.uz;
+    let turn = 0; // only the newest request may draw
+    let query = '';
+    let shown = null; // last answer of the first tab
+    let watched = null; // tickers of the watch list, null until known
+    const letters = {}; // { T: { TTD: item } }, filled when a letter is first typed
+
+    const normal = (s) => s.trim().toUpperCase().replace(/^[$#]+|#+$/g, '').replace(/[-/]/g, '.');
+    const isTicker = (s) => /^[A-Z]{1,6}(\.[A-Z]{1,2})?$/.test(s);
+    const botLink = (start) => `https://t.me/${BOOT.bot}` + (start ? `?start=${start.replace(/\./g, '-')}` : '');
+
+    function letterOf(t) {
+      const l = t.charAt(0);
+      if (!/[A-Z]/.test(l)) return Promise.resolve({});
+      if (!letters[l]) {
+        const p = call('miniLetter', l).then((items) => {
+          const map = {};
+          items.forEach((i) => { map[i.ticker] = i; });
+          p.ready = map;
+          return map;
+        });
+        p.catch(() => { delete letters[l]; });
+        letters[l] = p;
+      }
+      return letters[l];
+    }
+    const known = (t) => (letters[t.charAt(0)] && letters[t.charAt(0)].ready || {})[t];
+
+    let toastTimer;
+    function toast(text, link) {
+      clearTimeout(toastTimer);
+      $('toast').replaceChildren(text, ...(link ? [' ', h('a', { href: link.href, target: '_blank', rel: 'noopener', text: link.text })] : []));
+      $('toast').hidden = false;
+      toastTimer = setTimeout(() => { $('toast').hidden = true; }, link ? 6000 : 2600);
+    }
+    const errorText = (e) => (e.message === 'limit' ? T.limit : T.offline);
+    const failed = (e, again) => h('div', { class: 'empty' }, h('p', { text: errorText(e) }), h('button', { class: 'button', type: 'button', text: T.retry, onclick: again }));
+    const empty = (title, hint, extra) => h('div', { class: 'empty' }, seal('plain'), h('b', { text: title }), h('p', { class: 'soft', text: hint }), extra);
+    const listOf = (items, extra) => h('div', { class: 'list' }, items.map((r) => row(r, extra)));
+
+    function row(r, extra, onPick) {
+      return h('button', { class: 'item ' + r.status, type: 'button', onclick: () => (onPick || openTicker)(r.ticker) },
+        seal(r.status),
+        h('span', { class: 'main' }, h('b', {}, r.ticker, r.untradable ? icon('warn') : null),
+          h('span', { class: 'name', text: r.variants ? r.variants.map((v) => v.company).join(' / ') : r.company })),
+        extra === 'quiet' ? null : h('span', { class: 'state ' + r.status, text: T.status[r.status] }));
     }
 
-    function renderMeta() {
-      $('meta').textContent = !meta ? t('loading') : meta.total ? `📅 ${t('date')}: ${meta.date}` : t('empty');
+    /* ------------------------------- Check ------------------------------- */
+
+    function verdict(r, cls) {
+      const S = r.status;
+      const on = watched && watched.includes(r.ticker);
+      const box = h('section', { class: `verdict ${S} ${cls || ''}`, 'aria-live': 'polite' }, rays(), seal(S, 'big'),
+        h('div', { class: 'ticker', text: r.ticker }),
+        h('div', { class: 'word', text: T.status[S] }),
+        r.company ? h('div', { class: 'company', text: r.company }) : null,
+        r.since ? h('div', { class: 'small', text: T.since(r.since) }) : null,
+        S === 'CONFLICT' ? r.variants.map((v) => h('div', { class: 'company', text: `${T.status[v.status]}: ${v.company}` })) : null,
+        S === 'NOT_FOUND' || S === 'CONFLICT' ? h('p', { class: 'note', text: S === 'CONFLICT' ? T.conflict : T.notFound }) : null,
+        h('div', { class: 'do' },
+          h('button', { type: 'button', 'aria-pressed': String(!!on), onclick: () => toggleWatch(r.ticker) }, icon('bell'), on ? T.watching : T.watch),
+          BOOT.bot ? h('a', {
+            target: '_blank', rel: 'noopener',
+            href: 'https://t.me/share/url?url=' + encodeURIComponent(botLink(r.ticker)) + '&text=' + encodeURIComponent(`${r.ticker}: ${T.status[S]}${r.company ? '. ' + r.company : ''}`),
+          }, icon('send'), T.share) : null));
+      // The check mark is cut out of the star, so it takes the colour of the field behind it.
+      if (S === 'HALAL') box.style.setProperty('--cut', 'var(--ok-field)');
+      return box;
     }
 
-    function check(text) {
-      const q = (text !== undefined ? text : $('q').value).trim();
-      if (!q) return;
-      $('q').value = q;
-      $('suggest').replaceChildren();
-      $('go').disabled = true;
-      google.script.run
-        .withSuccessHandler((data) => { $('go').disabled = false; renderResults(data); })
-        .withFailureHandler((err) => {
-          $('go').disabled = false;
-          $('results').replaceChildren(el('div', 'error', t('error') + (err && err.message || err)));
-        })
-        .checkText(q, initData);
+    const warn = (text) => h('div', { class: 'warn' }, icon('warn'), h('p', { text }));
+
+    function answer(data, cls) {
+      if (data.error === 'too_many') {
+        return [empty(T.tooMany(BOOT.maxTickers), T.tooManyHint, h('button', {
+          class: 'button', type: 'button', text: T.toPortfolio, onclick: () => { store.set('portfolio', query); pfText = query; go(1); runPortfolio(); },
+        }))];
+      }
+      if (!data.results.length) return [empty(T.none, T.noneHint)];
+      if (data.results.length === 1 && !data.byName) {
+        const r = data.results[0];
+        return [verdict(r, cls), r.untradable ? warn(T.trade) : null,
+          data.alternatives && data.alternatives.length ? [h('h2', { text: T.alt }), listOf(data.alternatives, 'quiet'), h('p', { class: 'soft small after', text: T.altNote })] : null].flat();
+      }
+      return [h('h2', { text: data.byName ? T.byName : T.results }), listOf(data.results), data.results.some((r) => r.untradable) ? warn(T.tradeMany) : null,
+        data.results.some((r) => r.status === 'NOT_FOUND') ? h('p', { class: 'soft small after', text: T.notFound }) : null];
     }
 
-    let timer = null;
-    let lastQuery = '';
-    $('q').addEventListener('input', () => {
-      clearTimeout(timer);
+    function put(...nodes) { const b = $('body'); if (b) b.replaceChildren(...nodes.flat().filter(Boolean)); }
+
+    function drawIdle() {
+      const recent = store.get('recent', []).slice(0, 8);
+      put(h('section', { class: 'verdict idle' }, rays(), seal('plain', 'big'),
+        h('div', { class: 'word', text: T.idle }), h('p', { class: 'note soft', text: T.idleHint(BOOT.maxTickers) })),
+      recent.length ? h('h2', { text: T.recent }) : null,
+      recent.length ? h('div', { class: 'recent' }, recent.map((r) => {
+        // A status saved with an older database may be wrong today: then only the ticker is shown.
+        const s = r.date === BOOT.date ? r.status : 'plain';
+        return h('button', { type: 'button', class: s, onclick: () => openTicker(r.ticker) }, seal(s), r.ticker);
+      })) : null,
+      h('p', { class: 'soft small', style: 'margin-top:28px', text: T.source }));
+    }
+
+    function remember(results) {
+      const fresh = results.filter((r) => r.status !== 'NOT_FOUND').map((r) => ({ ticker: r.ticker, status: r.status, date: BOOT.date }));
+      store.set('recent', fresh.concat(store.get('recent', []).filter((x) => !fresh.some((f) => f.ticker === x.ticker))).slice(0, 12));
+    }
+
+    async function check(text) {
+      query = text.trim();
+      if (!query) return;
+      const mine = ++turn;
+      const one = normal(query);
+      const local = isTicker(one) ? known(one) : null;
+      if (local) $('q').value = one;
+      // Known on the phone: the verdict is there at once, the server adds the date and the alternatives.
+      if (local) put(verdict(local, 'fresh'), local.untradable ? warn(T.trade) : null);
+      else {
+        put(h('section', { class: 'verdict wait', 'aria-live': 'polite' }, rays(), seal('plain', 'big'),
+          h('div', { class: isTicker(one) ? 'ticker' : 'company', text: isTicker(one) ? one : query }), h('div', { class: 'word', text: T.wait })));
+      }
+      try {
+        const data = await call('checkText', query, initData);
+        if (mine !== turn) return;
+        shown = data;
+        if (data.results.length && !data.byName) remember(data.results);
+        put(answer(data, local && data.results[0] && data.results[0].status === local.status ? '' : 'fresh'));
+      } catch (e) {
+        if (mine !== turn) return;
+        if (local) toast(errorText(e)); // the verdict itself is already right
+        else put(failed(e, () => check(query)));
+      }
+    }
+
+    function openTicker(t) {
+      query = t;
+      shown = null;
+      if (tab !== 0) go(0, true);
+      else $('q').value = t;
+      $('q').blur();
+      window.scrollTo(0, 0);
+      check(t);
+    }
+
+    let nameTimer;
+    async function suggest() {
       const value = $('q').value;
-      // One word or a name ("trade desk") -> the whole text; a list -> its last item.
-      const parts = value.split(/[,;#$]+/);
-      const lastPart = (parts[parts.length - 1] || '').trim();
-      if (!lastPart) { $('suggest').replaceChildren(); return; }
-      timer = setTimeout(() => {
-        lastQuery = lastPart;
-        google.script.run.withSuccessHandler((items) => {
-          if (lastQuery !== lastPart) return;
-          $('suggest').replaceChildren(...items.map((r) => chip(r, () => {
-            parts[parts.length - 1] = (parts.length > 1 ? ' ' : '') + r.ticker;
-            $('q').value = parts.join(',');
-            check();
-          })));
-        }).suggestTickers(lastPart);
-      }, 250);
-    });
+      const last = value.split(/[,;\s]+/).pop();
+      const whole = value.trim();
+      $('clear').hidden = !value;
+      clearTimeout(nameTimer);
+      const mine = ++turn;
+      if (!whole) { query = ''; shown = null; drawIdle(); return; }
+      const several = /[,;]/.test(whole);
+      const p = normal(several ? last : whole);
+      const pick = (ticker) => {
+        if (!several) { openTicker(ticker); return; }
+        $('q').value = value.slice(0, value.length - last.length) + ticker + ', ';
+        $('q').focus();
+        suggest();
+      };
+      const draw = (items) => put(items.length ? h('div', { class: 'list', style: 'margin-top:14px' }, items.map((r) => row(r, null, pick))) : null);
+      let found = [];
+      if (isTicker(p) || /^[A-Z]{1,6}\.$/.test(p)) {
+        try {
+          const map = await letterOf(p);
+          if (mine !== turn) return;
+          found = Object.keys(map).filter((t) => t.startsWith(p)).sort((a, b) => a.length - b.length || (a < b ? -1 : 1)).slice(0, 7).map((t) => map[t]);
+        } catch (e) { if (mine !== turn) return; }
+      }
+      draw(found);
+      if (!several && whole.length >= 3) {
+        nameTimer = setTimeout(async () => {
+          try {
+            const named = await call('suggestNames', whole);
+            if (mine === turn) draw(found.concat(named.filter((r) => !found.some((f) => f.ticker === r.ticker))).slice(0, 9));
+          } catch (e) { /* suggestions are optional */ }
+        }, 260);
+      }
+    }
 
-    $('form').addEventListener('submit', (e) => { e.preventDefault(); check(); });
+    function checkTab() {
+      const input = h('input', {
+        id: 'q', value: query, placeholder: T.ask, 'aria-label': T.ask, enterkeyhint: 'search', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', maxlength: 300,
+        oninput: suggest,
+      });
+      const form = h('form', { class: 'search', role: 'search', onsubmit: (e) => { e.preventDefault(); clearTimeout(nameTimer); input.blur(); check(input.value); } }, input,
+        h('button', { class: 'clear', id: 'clear', type: 'button', 'aria-label': T.clear, hidden: !query, onclick: () => { input.value = ''; suggest(); input.focus(); } }, icon('close')),
+        h('button', { class: 'go', type: 'submit', 'aria-label': T.go }, icon('search')));
+      $('view').replaceChildren(form, h('div', { id: 'body' }));
+      if (shown && query) put(answer(shown)); else drawIdle();
+    }
 
-    google.script.run.withSuccessHandler((m) => { meta = m; renderMeta(); }).getMeta();
+    /* ------------------------------- Portfolio ------------------------------- */
 
-    applyLang();
-    renderRecent();
+    let pfText = store.get('portfolio', '');
+    let pfData = null;
+
+    function portfolioTab() {
+      const area = h('textarea', {
+        id: 'pf', value: pfText, placeholder: T.pfAsk, 'aria-label': T.pfAsk, autocapitalize: 'characters', spellcheck: 'false', maxlength: 1500,
+        oninput: () => { pfText = area.value; store.set('portfolio', pfText); },
+      });
+      $('view').replaceChildren(area, h('button', { class: 'button', id: 'pfgo', type: 'button', text: T.pfGo, onclick: runPortfolio }),
+        h('p', { class: 'soft small', style: 'margin-top:10px', text: T.pfHint(BOOT.maxPortfolio) }), h('div', { id: 'body' }));
+      if (pfData) drawPortfolio();
+    }
+
+    async function runPortfolio() {
+      if (!pfText.trim()) { $('pf').focus(); return; }
+      const mine = ++turn;
+      $('pfgo').disabled = true;
+      $('pfgo').textContent = T.wait;
+      try {
+        pfData = await call('checkPortfolio', pfText, initData);
+        if (mine === turn && tab === 1) drawPortfolio();
+      } catch (e) {
+        if (mine === turn && tab === 1) put(failed(e, runPortfolio));
+      }
+      if (tab === 1 && $('pfgo')) { $('pfgo').disabled = false; $('pfgo').textContent = T.pfGo; }
+    }
+
+    function drawPortfolio() {
+      if (pfData.error) { put(h('div', { class: 'empty' }, h('p', { text: pfData.error === 'too_many' ? T.pfMany(BOOT.maxPortfolio) : T.pfNone }))); return; }
+      const all = pfData.results;
+      const of = (s) => all.filter((r) => r.status === s);
+      const groups = ['NOT_HALAL', 'CONFLICT', 'DOUBTFUL', 'NOT_FOUND', 'HALAL'].map((s) => [s, of(s)]).filter((g) => g[1].length);
+      const ok = of('HALAL').length;
+      const bad = of('NOT_HALAL').length;
+      const part = (cls, n) => (n ? h('i', { class: cls, grow: n }) : null);
+      put(h('div', { class: 'share' }, h('strong', { text: Math.round((ok * 100) / all.length) + '%' }), h('span', { text: T.pfShare })),
+        h('div', { class: 'split', 'aria-hidden': 'true' }, part('HALAL', ok), part('NOT_HALAL', bad), part('other', all.length - ok - bad)),
+        h('div', { class: 'key' }, groups.slice().reverse().map(([s, l]) => h('span', { class: s }, seal(s), `${T.status[s]}: ${l.length}`))),
+        groups.map(([s, l]) => [h('h2', { text: T.status[s] }), listOf(l, 'quiet')]).flat(),
+        all.some((r) => r.untradable) ? warn(T.tradeMany) : null);
+    }
+
+    /* ------------------------------- Watch list ------------------------------- */
+
+    const cannotWatch = (code) => {
+      const start = code === 'start';
+      return empty(start ? T.start : T.auth, start ? T.startHint : T.authHint, BOOT.bot ? h('a', { class: 'button', href: botLink(start ? 'start' : ''), target: '_blank', rel: 'noopener', text: T.openBot }) : null);
+    };
+
+    async function watchTab(quiet) {
+      const mine = ++turn;
+      if (!quiet) $('view').replaceChildren(h('div', { id: 'body' }, h('div', { class: 'empty' }, seal('plain'), h('p', { class: 'soft', text: T.wait }))));
+      try {
+        const d = await call('watchList', initData, 'list');
+        if (d.items) watched = d.items.map((r) => r.ticker);
+        if (mine === turn && tab === 2) drawWatch(d);
+      } catch (e) {
+        if (mine === turn && tab === 2) put(failed(e, () => watchTab()));
+      }
+    }
+
+    function drawWatch(d) {
+      if (d.error) { put(cannotWatch(d.error)); return; }
+      if (!d.items.length) { put(empty(T.wlEmpty, T.wlEmptyHint)); return; }
+      put(h('p', { text: T.wlHint }), h('p', { class: 'soft small', style: 'margin-bottom:14px', text: T.wlCount(d.items.length, BOOT.maxWatch) }),
+        h('div', { class: 'list' }, d.items.map((r) => h('div', { class: 'item ' + r.status }, seal(r.status),
+          h('button', { class: 'main', type: 'button', style: 'text-align:left', onclick: () => openTicker(r.ticker) }, h('b', { text: r.ticker }), h('span', { class: 'name', text: r.company || T.status[r.status] })),
+          h('span', { class: 'state ' + r.status, text: T.status[r.status] }),
+          h('button', { class: 'off', type: 'button', 'aria-label': T.wlRemove(r.ticker), onclick: (e) => { e.currentTarget.disabled = true; changeWatch(r.ticker, 'remove'); } }, icon('close'))))));
+    }
+
+    async function changeWatch(ticker, action) {
+      try {
+        const d = await call('watchList', initData, action, ticker);
+        if (d.error) {
+          if (d.error === 'full') toast(T.full(BOOT.maxWatch));
+          else toast(d.error === 'start' ? T.start + '.' : T.auth + '.', BOOT.bot ? { href: botLink(ticker), text: T.openBot } : null);
+          return false;
+        }
+        watched = d.items.map((r) => r.ticker);
+        toast(action === 'add' ? T.added(ticker) : T.removed(ticker));
+        if (tab === 2) drawWatch(d);
+        return true;
+      } catch (e) {
+        toast(errorText(e));
+        if (tab === 2) watchTab(true);
+        return false;
+      }
+    }
+
+    async function toggleWatch(ticker) {
+      const b = document.querySelector('.verdict .do button');
+      b.disabled = true;
+      await changeWatch(ticker, watched && watched.includes(ticker) ? 'remove' : 'add');
+      const now = document.querySelector('.verdict .do button');
+      if (!now) return;
+      const on = !!(watched && watched.includes(ticker));
+      now.disabled = false;
+      now.setAttribute('aria-pressed', String(on));
+      now.replaceChildren(icon('bell'), on ? T.watching : T.watch);
+    }
+
+    /* ------------------------------- Changes ------------------------------- */
+
+    let changes = null;
+
+    async function changesTab() {
+      const mine = ++turn;
+      $('view').replaceChildren(h('div', { id: 'body' }, h('div', { class: 'empty' }, seal('plain'), h('p', { class: 'soft', text: T.wait }))));
+      try {
+        changes = changes || await call('getChanges');
+        if (mine !== turn || tab !== 3) return;
+        const block = (title, items, count) => (count ? [h('h2', { text: title }), listOf(items, 'quiet'),
+          count > items.length ? h('p', { class: 'soft small', style: 'margin-top:8px', text: T.chMore(count - items.length) }) : null] : []);
+        if (!changes.upCount && !changes.downCount) { put(empty(T.chNone, T.chNoneHint(changes.date))); return; }
+        put(h('p', { text: T.chTitle(changes.date) }), block(T.chUp(changes.upCount), changes.up, changes.upCount), block(T.chDown(changes.downCount), changes.down, changes.downCount));
+      } catch (e) {
+        if (mine === turn && tab === 3) put(failed(e, changesTab));
+      }
+    }
+
+    /* ------------------------------- Frame ------------------------------- */
+
+    const TABS = [['search', checkTab], ['pie', portfolioTab], ['bell', watchTab], ['swap', changesTab]];
+
+    function go(i, keep) {
+      tab = i;
+      if (!keep) turn++;
+      document.querySelectorAll('#tabs button').forEach((b, k) => (k === i ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+      window.scrollTo(0, 0);
+      TABS[i][1]();
+    }
+
+    function applyLang(code) {
+      lang = code;
+      T = TEXT[lang];
+      document.documentElement.lang = lang;
+      $('base').textContent = BOOT.total ? T.base(BOOT.date) : T.noBase;
+      document.querySelectorAll('.langs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
+      $('tabs').replaceChildren(...TABS.map(([name], i) => h('button', { type: 'button', onclick: () => go(i) }, icon(name), T.tabs[i])));
+      go(tab);
+    }
+    document.querySelectorAll('.langs button').forEach((b) => b.addEventListener('click', () => { store.set('lang', b.dataset.lang); applyLang(b.dataset.lang); }));
+    $('brand').append(seal('HALAL'));
+    $('brand').style.setProperty('--cut', 'var(--ground)');
+    applyLang(lang === 'ru' || lang === 'uz' ? lang : /^(ru|uk|be|kk)/i.test(navigator.language || '') ? 'ru' : 'uz');
+
+    /*
+     * Telegram puts the signed user data and its theme into the address after "#". This page runs
+     * in Google's inner frame, which does not see that address, so it is asked for here.
+     */
+    try {
+      google.script.url.getLocation((loc) => {
+        const p = new URLSearchParams(String(loc.hash || '').replace(/^#/, ''));
+        initData = p.get('tgWebAppData') || '';
+        try {
+          const bg = JSON.parse(p.get('tgWebAppThemeParams') || '{}').bg_color;
+          if (/^#[0-9a-f]{6}$/i.test(bg || '')) {
+            const [r, g, b] = [1, 3, 5].map((i) => parseInt(bg.slice(i, i + 2), 16));
+            document.documentElement.dataset.theme = r * 0.3 + g * 0.59 + b * 0.11 < 128 ? 'dark' : 'light';
+          }
+          const user = JSON.parse(new URLSearchParams(initData).get('user') || '{}');
+          if (!store.get('lang', null) && user.language_code) applyLang(/^(ru|uk|be|kk)/i.test(user.language_code) ? 'ru' : 'uz');
+        } catch (e) { /* the defaults stay */ }
+        if (initData) call('watchList', initData, 'list').then((d) => { if (d.items && !watched) watched = d.items.map((r) => r.ticker); }).catch(() => {});
+        if (tab === 2) watchTab();
+      });
+    } catch (e) { /* opened outside Google: no watch list */ }
   </script>
 </body>
 </html>

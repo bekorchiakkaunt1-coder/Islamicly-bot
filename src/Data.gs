@@ -387,30 +387,7 @@ function finishImport_(result, txtDate, tradable) {
   }
 }
 
-/* ---------- Functions called from the Mini App via google.script.run ---------- */
-
-/**
- * Free text from the Mini App ("ttd aapl", "#TTD, AAPL#", "apple") -> results, same rules
- * as a private chat: tickers first, a company-name search when none of them is listed.
- * `initData` is Telegram's signed user data: with a valid signature the request counts for
- * that user, without one it is still answered (and counted without a user).
- */
-function checkText(text, initData) {
-  const src = String(text || '');
-  const parsed = parseTickers(src, 'private');
-  if (parsed && parsed.error === 'too_many') return { results: [], error: 'too_many' };
-  const results = parsed && parsed.tickers ? lookupTickers_(parsed.tickers) : [];
-  if (results.every((r) => r.status === STATUS.NOT_FOUND)) {
-    const named = searchByName_(src, 8);
-    if (named.length) {
-      recordRequest_(named.map((r) => r.ticker), verifyInitData_(initData));
-      return { results: named, byName: true };
-    }
-  }
-  if (!results.length) return { results: [], error: 'none' };
-  recordRequest_(parsed.tickers, verifyInitData_(initData));
-  return { results };
-}
+/* --------------------------------- Search --------------------------------- */
 
 /**
  * Company-name search over the whole list ("apple", "trade desk", "nvid"):
@@ -463,21 +440,8 @@ const WELL_KNOWN_ = Object.freeze((
   'NEE DUK SO AWK CEG VST TTD SNOW DDOG NET ZS PLTR WDAY TEAM HUBS MDB SPGI MCO MSCI BLK CB PGR ' +
   'CL KMB EL MNST HSY GIS MDLZ KHC STZ F GM RIVN TM HMC ON NXPI MCHP HPQ DELL IBM INTC').split(' '));
 
-/** Mini App suggestions: ticker prefix matches, then company-name matches. */
-function suggestTickers(query) {
-  const out = searchTickers(query);
-  if (out.length < 8 && nameQueryLength(query) >= 3) {
-    const seen = {};
-    out.forEach((r) => (seen[r.ticker] = true));
-    searchByName_(query, 8).forEach((r) => {
-      if (!seen[r.ticker] && out.length < 8) out.push({ ticker: r.ticker, status: r.status });
-    });
-  }
-  return out;
-}
-
 /** Prefix suggestions for the search box. */
-function searchTickers(prefix) {
+function searchTickers_(prefix) {
   const p = String(prefix || '').trim().toUpperCase().replace(/[-/]/g, '.');
   if (!/^[A-Z][A-Z.]{0,7}$/.test(p)) return [];
   const map = lettersMap_([p.charAt(0)]);
@@ -486,9 +450,4 @@ function searchTickers(prefix) {
     .sort((a, b) => a.length - b.length || (a < b ? -1 : 1))
     .slice(0, 8)
     .map((t) => ({ ticker: t, status: resolveEntry_(map[t]).status }));
-}
-
-function getMeta() {
-  const meta = indexMeta_();
-  return { total: meta.total, halal: meta.halal, notHalal: meta.notHalal, date: databaseDate_(meta) };
 }

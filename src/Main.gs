@@ -24,7 +24,10 @@ function doPost(e) {
 function doGet(e) {
   const ticket = ((e && e.parameter) || {}).admin;
   if (ticket !== undefined) return adminPage_(ticket);
-  return HtmlService.createHtmlOutputFromFile('MiniApp')
+  const page = HtmlService.createTemplateFromFile('MiniApp');
+  // Known at once, without a second request; "<" is escaped because it sits inside a <script>.
+  page.boot = JSON.stringify(miniBoot_()).replace(/</g, '\\u003c');
+  return page.evaluate()
     .setTitle('Joiz Tekshiruv')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);

@@ -54,7 +54,7 @@ function inlineResults_(text) {
   if (exact.some((r) => r.status !== STATUS.NOT_FOUND)) return exact;
 
   const word = text.replace(/^[$#]+/, '');
-  const prefix = /^[A-Za-z][A-Za-z.]{0,5}$/.test(word) ? lookupTickers_(searchTickers(word).map((s) => s.ticker)) : [];
+  const prefix = /^[A-Za-z][A-Za-z.]{0,5}$/.test(word) ? lookupTickers_(searchTickers_(word).map((s) => s.ticker)) : [];
   const named = nameQueryLength(text) >= 3 ? searchByName_(text, 8) : [];
 
   const seen = {};

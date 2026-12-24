@@ -158,7 +158,7 @@ function world(extraProps) {
       XFrameOptionsMode: { ALLOWALL: 1 },
       createHtmlOutput: () => ({}),
       createHtmlOutputFromFile: (file) => page({ file }),
-      createTemplateFromFile: (file) => ({ evaluate() { return page({ file, session: this.session }); } }),
+      createTemplateFromFile: (file) => ({ evaluate() { return page({ file, session: this.session, boot: this.boot }); } }),
     },
   };
   vm.createContext(ctx);

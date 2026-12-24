@@ -120,6 +120,6 @@ function installTriggers(e) {
 /** Quick self-test from the editor: looks up a few tickers from the current cache. */
 function testLookup(e) {
   requireOwner_(e);
-  console.log(JSON.stringify(getMeta()));
+  console.log(JSON.stringify(miniBoot_()));
   console.log(JSON.stringify(checkText('TTD AAPL MSFT XYZ')));
 }

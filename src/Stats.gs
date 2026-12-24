@@ -92,14 +92,16 @@ function periodData_(key, id) {
 
 /* --------------------------------- Rate limit --------------------------------- */
 
+/** Per minute: messages, inline queries (typing sends many), Mini App calls, all unsigned Mini App calls together. */
+const REQUEST_LIMITS_ = Object.freeze({ msg: 20, inline: 60, mini: 60, anon: 600 });
+
 /**
- * Requests of one user in the current minute: 20 messages or 60 inline queries
- * (typing sends many). Returns 0 when allowed, 1 for the first one over the limit
+ * Requests of one user in the current minute (REQUEST_LIMITS_). Returns 0 when allowed, 1 for the first one over the limit
  * (warn once), 2 after that (stay silent). Admins are never limited.
  */
 function overLimit_(userId, kind) {
   if (!userId || isAdmin_(userId)) return 0;
-  const limit = kind === 'inline' ? 60 : 20;
+  const limit = REQUEST_LIMITS_[kind];
   const cache = CacheService.getScriptCache();
   const key = `rl_${kind}_${userId}_${Math.floor(Date.now() / 60000)}`;
   const n = Number(cache.get(key) || 0) + 1;

@@ -3,25 +3,26 @@
 <head>
   <base target="_top">
   <meta charset="utf-8">
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>/*FONT*/</style>
   <style>
+    /* Same palette as MiniApp.html. */
     :root {
-      --bg: #f4f6f3; --card: #ffffff; --text: #16211b; --muted: #5d6b62; --line: #e3e8e4;
-      --brand: #2e6b4f; --brand-text: #ffffff; --mark: #1f8a4c; --press: #e9eeea;
-      --ok: #1f8a4c; --bad: #b83425; --warn: #96610f; --bad-bg: #fbe9e7;
+      --bg: #f1f6f3; --card: #ffffff; --text: #10241b; --muted: #4d6358; --line: #d5e1da;
+      --brand: #0e6b45; --brand-text: #ffffff; --mark: #1f8a4c; --press: #e4ede8;
+      --ok: #0e6b45; --bad: #a32a3f; --warn: #8a6414; --bad-bg: #f8e6e9;
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #111714; --card: #1b231e; --text: #e8efe9; --muted: #9dada2; --line: #2d3932;
-        --brand: #2f7555; --mark: #2f9e67; --press: #26312a;
-        --ok: #5fd08d; --bad: #f08a7e; --warn: #e8b35a; --bad-bg: #3b1d1a;
+        --bg: #0b1f17; --card: #12291f; --text: #e6f1eb; --muted: #9db5a9; --line: #244436;
+        --brand: #0f6e48; --mark: #2f9e67; --press: #1b382b;
+        --ok: #3fbf86; --bad: #f07f8e; --warn: #e0b454; --bad-bg: #40202a;
       }
     }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
     body {
       margin: 0; background: var(--bg); color: var(--text);
-      font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font: 16px/1.45 Onest, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       -webkit-tap-highlight-color: transparent;
     }
     button, input, textarea, select { font: inherit; color: inherit; }
@@ -114,8 +115,6 @@
 
   <script>
     const SESSION = document.body.dataset.session;
-    const tg = window.Telegram && window.Telegram.WebApp;
-    if (tg) { try { tg.ready(); tg.expand(); } catch (e) {} }
 
     /* Names, notes and titles are typed by strangers: they only ever reach the page as text. */
     function h(tag, props, ...kids) {
